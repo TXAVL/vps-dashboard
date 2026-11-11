@@ -102,6 +102,7 @@ vps-dashboard/ (ZenPanel)
 │   │   │   ├── httpclient.service.ts # API Tester kiểu Postman (gửi request từ VPS, collections, môi trường)
 │   │   │   ├── stack.service.ts   # Docker Compose stacks
 │   │   │   ├── speedtest.service.ts # Speedtest thật tới speed.cloudflare.com
+│   │   │   ├── uptime.service.ts  # Giám sát Uptime HTTP/TCP + hạn SSL + sự cố, báo qua AlertService.notify()
 │   │   │   ├── procman.service.ts # Ứng dụng chạy nền thay PM2 (auto-restart, log, CPU/RAM, nhập từ PM2)
 │   │   │   ├── dockerhub.service.ts # Kho image Docker Hub (phổ biến, tìm kiếm, tag)
 │   │   │   └── tunnel.service.ts  # Cloudflare Quick Tunnel -> *.trycloudflare.com
@@ -125,7 +126,7 @@ vps-dashboard/ (ZenPanel)
 │       │   └── layout/            # Shell, nav, WindowMockup
 │       └── views/                 # Login, Overview, Processes, Services, Firewall, Docker,
 │                                  # AppStore, Terminal, Websites, FileManager, Databases,
-│                                  # Security, Settings, Tasks, Speedtest, Stacks
+│                                  # Security, Settings, Tasks, Speedtest, Stacks, Uptime
 ├── CLAUDE.md
 └── README.md
 ```

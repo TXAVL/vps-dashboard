@@ -36,6 +36,7 @@ const Access = lazy(() => import('./views/Access'));
 const Alerts = lazy(() => import('./views/Alerts'));
 const Malware = lazy(() => import('./views/Malware'));
 const ApiAccess = lazy(() => import('./views/ApiAccess'));
+const Uptime = lazy(() => import('./views/Uptime'));
 
 export function App() {
   const [authed, setAuthed] = useState(Boolean(getToken()));
@@ -60,6 +61,7 @@ export function App() {
                 <Route path="/logs" element={<Logs />} />
                 <Route path="/access" element={<Access />} />
                 <Route path="/alerts" element={<Alerts />} />
+                <Route path="/uptime" element={<Uptime />} />
                 <Route path="/malware" element={<Malware />} />
                 <Route path="/integrations" element={<ApiAccess />} />
                 <Route path="/processes" element={<Processes />} />

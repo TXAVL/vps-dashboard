@@ -9,6 +9,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.10.0',
+    date: '2026-11-11',
+    highlights: [
+      {
+        title: '📡 Giám Sát Uptime (Mới)',
+        items: [
+          'Trang Uptime mới trong nhóm Giám sát: VPS tự kiểm tra website, API và cổng dịch vụ (MySQL, Redis, SSH...) theo chu kỳ từ 30 giây đến 1 giờ.',
+          'Kiểm tra HTTP theo mã trạng thái và từ khoá phải có trong trang; kiểm tra TCP chỉ cần mở được kết nối. Có nút "Kiểm tra thử" trước khi lưu.',
+          'Thanh nhịp tim, biểu đồ thời gian phản hồi và tỉ lệ uptime 24 giờ / 7 ngày / 30 ngày cho từng mục; lịch sử sự cố ghi lý do và thời gian gián đoạn.',
+          'Tự theo dõi hạn chứng chỉ SSL và nhắc trước khi hết hạn (mặc định 14 ngày).',
+          'Báo qua Telegram / Discord / Webhook đã cấu hình ở trang Cảnh báo khi sập và khi phục hồi. Chỉ báo sau số lần lỗi liên tiếp bạn chọn để tránh báo nhầm.',
+          'Gợi ý thêm nhanh các website đang quản lý trong ZenPanel mà chưa được giám sát.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.9.0',
     date: '2026-10-28',
     highlights: [

@@ -341,6 +341,13 @@ export class AlertService {
     this.record({ at: new Date().toISOString(), rule, level, message: text, sent, errors });
   }
 
+  /** Cho service khác (vd Giám sát Uptime) gửi thông báo qua các kênh đang bật và ghi vào lịch sử cảnh báo. Service gọi tự lo việc chống spam. */
+  async notify(rule: string, level: 'warn' | 'recovered', message: string): Promise<void> {
+    this.hostname ||= (await this.adapter.getInfo().catch(() => null))?.hostname ?? '';
+    const { sent, errors } = await this.dispatch(`${level === 'warn' ? '⚠️' : '✅'} ZenPanel · ${this.hostname}\n${message}`).catch((err: Error) => ({ sent: [] as string[], errors: [err.message] }));
+    this.record({ at: new Date().toISOString(), rule, level, message, sent, errors });
+  }
+
   /** Trạng thái vượt ngưỡng phải kéo dài đủ số phút mới báo (tránh đỉnh CPU thoáng qua) */
   private async check(): Promise<void> {
     const c = this.load();

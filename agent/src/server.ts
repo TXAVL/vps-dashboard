@@ -27,6 +27,8 @@ import { systemRoutes } from './routes/system.routes.js';
 import { opsRoutes } from './routes/ops.routes.js';
 import { accessRoutes } from './routes/access.routes.js';
 import { bridgeRoutes } from './routes/bridge.routes.js';
+import { uptimeRoutes } from './routes/uptime.routes.js';
+import { UptimeService } from './services/uptime.service.js';
 import { AccessService } from './services/access.service.js';
 import { AlertService } from './services/alerts.service.js';
 import { AuditService } from './services/audit.service.js';
@@ -91,6 +93,7 @@ async function main() {
   const logs = new LogService(adapter, sites);
   const access = new AccessService(adapter);
   const alerts = new AlertService(adapter, metrics);
+  const uptime = new UptimeService(alerts, sites, pkg.version);
   const audit = new AuditService();
   const malware = new MalwareService(sites);
   const secure = new SecureFolderService(adapter);
@@ -154,6 +157,7 @@ async function main() {
     await panelRoutes(secured, ctx, { updates, tasks, ai, speedtest });
     await opsRoutes(secured, { backups, logs, clean, databases });
     await accessRoutes(secured, { access, alerts, audit, malware, secure });
+    await uptimeRoutes(secured, { uptime });
   });
   // WebSocket tự xác thực bằng ?token= (trình duyệt không gửi được header Authorization)
   await app.register(async (wsScope) => realtimeRoutes(wsScope, ctx));
@@ -198,6 +202,7 @@ async function main() {
   updates.startAuto();
   clean.startAuto();
   alerts.start();
+  uptime.start();
   backups.startScheduler();
   appTunnels.bootstrap();
   void procs.bootstrap();
@@ -246,6 +251,7 @@ async function main() {
     // TryCloudflare khi agent được khởi động lại hoặc cập nhật phiên bản.
     metrics.stop();
     updates.stop();
+    uptime.stop();
     appTunnels.stopAll();
     await procs.shutdown();
     await app.close();

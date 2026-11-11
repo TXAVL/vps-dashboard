@@ -1,5 +1,6 @@
 // ZenPanel - Cấu trúc điều hướng: nhóm theo công việc, có mục con (tab), từ khoá tìm kiếm
 import {
+  Activity,
   Archive,
   Bell,
   Bot,
@@ -55,6 +56,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { to: '/', label: 'Tổng quan', icon: Gauge, description: 'CPU, RAM, Disk, Network realtime', keywords: 'dashboard overview cpu ram disk' },
       { to: '/processes', label: 'Tiến trình', icon: Cpu, description: 'Task Manager - xem và dừng tiến trình', keywords: 'task manager process kill' },
+      { to: '/uptime', label: 'Uptime', icon: Activity, description: 'Giám sát website, API, cổng dịch vụ: báo khi sập, phục hồi, SSL sắp hết hạn', keywords: 'uptime monitor ping http tcp ssl sap downtime giam sat status' },
       { to: '/alerts', label: 'Cảnh báo', icon: Bell, description: 'Báo Telegram / Discord khi VPS có sự cố, nhật ký thao tác trên panel', keywords: 'alert telegram discord notify audit canh bao thao tac' },
       { to: '/logs', label: 'Nhật ký', icon: ScrollText, description: 'Log hệ thống, web server, ZenPanel và lịch sử đăng nhập', keywords: 'log journal syslog nginx error access' },
     ],
