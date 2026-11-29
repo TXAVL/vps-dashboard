@@ -126,6 +126,9 @@ interface GatewaySettings {
   rtkEnabled?: boolean;
   rotationStrategy?: 'failover' | 'round-robin';
   combos?: Combo[];
+  injectIdentity?: boolean;
+  openrouterSort?: 'default' | 'price' | 'latency' | 'throughput';
+  openrouterAllowFallbacks?: boolean;
 }
 
 export interface GatewayApiKeyView {
@@ -145,7 +148,8 @@ interface GatewayLog {
   at: string;
   model: string;
   resolvedModel?: string;
-  tier?: 'tier1' | 'tier2' | 'tier3' | null;
+  tier?: 'tier1' | 'tier2' | 'tier3' | 'combo' | 'custom' | null;
+  combo?: string | null;
   provider: string;
   accountName?: string | null;
   subAgent?: string | null;
@@ -156,6 +160,7 @@ interface GatewayLog {
   promptTokens: number | null;
   completionTokens: number | null;
   rtkSavedTokens?: number | null;
+  costUsd?: number | null;
   error: string | null;
   fallbackFrom: string | null;
   rotatedFrom?: string | null;
@@ -280,6 +285,15 @@ function ProviderLogo({ id, size = 'md', className }: { id: string; size?: 'sm' 
   } else if (norm.includes('deepseek')) {
     iconNode = <DeepSeekIcon className={cn(iconClass, 'text-blue-400')} />;
     bgStyles = 'bg-gradient-to-br from-blue-950/80 via-sky-950/30 to-ink-950 border border-blue-500/30 shadow-[0_0_12px_rgba(59,130,246,0.2)]';
+  } else if (norm.includes('9router')) {
+    iconNode = <Route className={cn(iconClass, 'text-violet-400')} />;
+    bgStyles = 'bg-gradient-to-br from-violet-950/80 via-purple-950/30 to-ink-950 border border-violet-500/30 shadow-[0_0_12px_rgba(139,92,246,0.2)]';
+  } else if (norm.includes('groq')) {
+    iconNode = <Zap className={cn(iconClass, 'text-orange-400')} />;
+    bgStyles = 'bg-gradient-to-br from-orange-950/80 via-amber-950/30 to-ink-950 border border-orange-500/30 shadow-[0_0_12px_rgba(249,115,22,0.2)]';
+  } else if (norm.includes('custom')) {
+    iconNode = <Globe className={cn(iconClass, 'text-teal-400')} />;
+    bgStyles = 'bg-gradient-to-br from-teal-950/80 via-cyan-950/30 to-ink-950 border border-teal-500/30 shadow-[0_0_12px_rgba(20,184,166,0.2)]';
   } else {
     iconNode = <Sparkles className={cn(iconClass, 'text-slate-400')} />;
   }
@@ -295,6 +309,7 @@ function ProviderLogo({ id, size = 'md', className }: { id: string; size?: 'sm' 
 
 function ProviderCard({ p, onChanged }: { p: AiProvider; onChanged: (list: AiProvider[]) => void }) {
   const [draft, setDraft] = useState('');
+  const [baseUrlDraft, setBaseUrlDraft] = useState(p.baseUrl);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [showAccounts, setShowAccounts] = useState(false);
@@ -304,6 +319,10 @@ function ProviderCard({ p, onChanged }: { p: AiProvider; onChanged: (list: AiPro
   const models = useApi<AiModel[]>(p.configured ? `/api/ai/providers/${p.id}/models` : null);
   const [query, setQuery] = useState('');
   const { confirm, run, toast } = useFeedback();
+
+  useEffect(() => {
+    setBaseUrlDraft(p.baseUrl);
+  }, [p.baseUrl]);
 
   const accounts = p.accounts ?? [];
   const hasMultipleAccounts = accounts.length > 1;
@@ -327,13 +346,20 @@ function ProviderCard({ p, onChanged }: { p: AiProvider; onChanged: (list: AiPro
 
   const save = async () => {
     setBusy(true);
-    const list = await run(() => put<AiProvider[]>(`/api/ai/providers/${p.id}`, { key: draft.trim() }));
+    const list = await run(() => put<AiProvider[]>(`/api/ai/providers/${p.id}`, { key: draft.trim(), ...(p.supportsCustomUrl && baseUrlDraft.trim() ? { baseUrl: baseUrlDraft.trim() } : {}) }));
     setBusy(false);
     if (!list) return;
     setDraft('');
     onChanged(list);
     const saved = list.find((x) => x.id === p.id);
     toast(saved?.lastTest?.ok ? `${p.label}: đã kết nối, đang tải danh sách model...` : `${p.label}: ${saved?.lastTest?.message ?? 'đã lưu'}`, saved?.lastTest?.ok ? 'success' : 'error');
+  };
+
+  const saveBaseUrl = async () => {
+    setBusy(true);
+    const list = await run(() => put<AiProvider[]>(`/api/ai/providers/${p.id}/base-url`, { baseUrl: baseUrlDraft.trim() || null }), `Đã cập nhật Endpoint cho ${p.label}`);
+    setBusy(false);
+    if (list) onChanged(list);
   };
 
   const addAccount = async () => {
@@ -405,6 +431,22 @@ function ProviderCard({ p, onChanged }: { p: AiProvider; onChanged: (list: AiPro
           <div className="mono truncate text-xs text-slate-500">{p.baseUrl}</div>
         </div>
       </div>
+
+      {p.supportsCustomUrl && (
+        <div className="flex items-center gap-2">
+          <input
+            className="input mono h-8 flex-1 text-xs"
+            value={baseUrlDraft}
+            onChange={(e) => setBaseUrlDraft(e.target.value)}
+            placeholder={p.defaultBaseUrl ?? 'http://127.0.0.1:20128/v1'}
+          />
+          {p.configured && baseUrlDraft.trim() !== p.baseUrl && (
+            <Button size="xs" variant="soft" loading={busy} onClick={() => void saveBaseUrl()}>
+              Lưu URL
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Cảnh báo lỗi chi tiết */}
       {hasError && (
@@ -638,6 +680,13 @@ function ProviderCard({ p, onChanged }: { p: AiProvider; onChanged: (list: AiPro
   );
 }
 
+interface OpenRouterStatus {
+  configured: boolean;
+  credits: { totalCredits: number; totalUsage: number; remaining: number } | null;
+  keyInfo: { label: string; isFreeTier: boolean; limit: number | null; limitRemaining: number | null; usage: number; usageDaily: number; usageMonthly: number } | null;
+  freeModelsCount: number;
+}
+
 function ProvidersTab({
   providers,
   setProviders,
@@ -649,6 +698,9 @@ function ProvidersTab({
   gateway: GatewaySettings;
   onGoOverview: () => void;
 }) {
+  const orConfigured = providers.some((p) => p.id === 'openrouter' && p.configured);
+  const orStatus = useApi<OpenRouterStatus>(orConfigured ? '/api/ai/openrouter/status' : null);
+
   return (
     <div className="space-y-4">
       {/* Banner trợ giúp tìm Gateway Key của ZenPanel */}
@@ -663,7 +715,7 @@ function ProvidersTab({
               <Badge tone="blue">API Key cho n8n & App ngoài</Badge>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Để kết nối n8n, Flowise, NextChat... với ZenPanel, hãy sao chép <b>Gateway Key</b> bên phải hoặc xem chi tiết cấu hình tại tab Tổng quan.
+              Để kết nối n8n, Flowise, Cursor, Claude Code... với ZenPanel, hãy sao chép <b>Gateway Key</b> bên phải hoặc xem chi tiết cấu hình tại tab Tổng quan.
             </p>
           </div>
         </div>
@@ -674,6 +726,32 @@ function ProvidersTab({
           </Button>
         </div>
       </div>
+
+      {/* Trạng thái OpenRouter Credits & Free Models */}
+      {orConfigured && orStatus.data && (
+        <div className="rounded-2xl border border-purple-500/30 bg-purple-950/15 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <ProviderLogo id="openrouter" />
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-sm text-white">OpenRouter Quota & Credits</span>
+                {orStatus.data.keyInfo?.isFreeTier && <Badge tone="amber">Free Tier</Badge>}
+                <Badge tone="green">{orStatus.data.freeModelsCount} model :free</Badge>
+              </div>
+              <div className="mono mt-0.5 text-xs text-slate-400">
+                {orStatus.data.credits
+                  ? `Số dư còn: $${orStatus.data.credits.remaining.toFixed(4)} (đã dùng $${orStatus.data.credits.totalUsage.toFixed(4)} / $${orStatus.data.credits.totalCredits.toFixed(2)})`
+                  : orStatus.data.keyInfo
+                    ? `Đã dùng hôm nay: $${orStatus.data.keyInfo.usageDaily.toFixed(4)} · tháng: $${orStatus.data.keyInfo.usageMonthly.toFixed(4)}${orStatus.data.keyInfo.limitRemaining !== null ? ` · còn $${orStatus.data.keyInfo.limitRemaining.toFixed(4)}` : ''}`
+                    : 'Đang kết nối OpenRouter API'}
+              </div>
+            </div>
+          </div>
+          <Button size="xs" variant="ghost" icon={RefreshCw} onClick={() => void orStatus.reload()}>
+            Làm mới
+          </Button>
+        </div>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {providers.map((p) => (
@@ -756,7 +834,9 @@ function ModelsTab({ onTry, gateway, saveGateway }: { onTry: (model: string) => 
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 truncate font-semibold text-slate-100">
                         {m.name}
-                        {gateway.defaultModel === m.id && <Badge tone="green">Mặc định</Badge>}
+                        {((m.pricing && m.pricing.prompt === 0 && m.pricing.completion === 0) || m.id.endsWith(':free')) && <Badge tone="green">Free</Badge>}
+                        {gateway.defaultModel === m.id && <Badge tone="blue">Mặc định</Badge>}
+                        {gateway.tier3Model === m.id && <Badge tone="green">Tier 3</Badge>}
                         {gateway.fallbacks.includes(m.id) && <Badge tone="amber">Dự phòng</Badge>}
                       </div>
                       <div className="mono truncate text-xs text-slate-500">{m.id}</div>
@@ -769,6 +849,7 @@ function ModelsTab({ onTry, gateway, saveGateway }: { onTry: (model: string) => 
                 <td className={cn(td, 'whitespace-nowrap text-right')}>
                   <CopyButton value={m.id} />
                   <IconButton icon={Star} title="Đặt làm model mặc định của gateway" className={gateway.defaultModel === m.id ? 'text-zen-amber' : ''} onClick={() => void saveGateway({ defaultModel: m.id }, `Model mặc định: ${m.id}`)} />
+                  <IconButton icon={Zap} title="Đặt làm Tier 3 (Free Safety Net)" className={gateway.tier3Model === m.id ? 'text-emerald-400' : ''} onClick={() => void saveGateway({ tier3Model: m.id }, `Tier 3 (Free): ${m.id}`)} />
                   <IconButton
                     icon={ListOrdered}
                     title="Thêm vào danh sách dự phòng"
@@ -1280,6 +1361,61 @@ function RoutingTab({ gateway, saveGateway, models }: { gateway: GatewaySettings
                 </div>
               </button>
             </div>
+          </div>
+        </Card>
+      </div>
+
+      {/* OPENROUTER ROUTING & GATEWAY BEHAVIOR */}
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card title="🌐 Định tuyến thông minh OpenRouter" icon={Globe}>
+          <div className="space-y-3 text-xs">
+            <p className="text-slate-300 leading-relaxed">
+              Khi gọi các model qua <code className="mono">openrouter/...</code>, chọn chiến lược ưu tiên nhà cung cấp upstream của OpenRouter:
+            </p>
+            <div className="grid gap-2 sm:grid-cols-4">
+              {[
+                { id: 'default', label: 'Mặc định' },
+                { id: 'price', label: 'Rẻ nhất' },
+                { id: 'latency', label: 'Độ trễ thấp' },
+                { id: 'throughput', label: 'Nhanh nhất' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => void saveGateway({ openrouterSort: opt.id as GatewaySettings['openrouterSort'] }, `OpenRouter sort: ${opt.label}`)}
+                  className={cn(
+                    'rounded-xl border px-3 py-2 font-semibold transition',
+                    (gateway.openrouterSort ?? 'default') === opt.id
+                      ? 'border-purple-500 bg-purple-950/40 text-white'
+                      : 'border-slate-800 bg-slate-900/40 text-slate-400 hover:text-white',
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-ink-950/50 px-3 py-2.5">
+              <span className="text-slate-300">Cho phép OpenRouter tự fallback giữa các upstream provider</span>
+              <Toggle
+                checked={gateway.openrouterAllowFallbacks !== false}
+                onChange={(v) => void saveGateway({ openrouterAllowFallbacks: v }, v ? 'Đã bật OpenRouter fallback' : 'Đã tắt OpenRouter fallback')}
+              />
+            </label>
+          </div>
+        </Card>
+
+        <Card title="🤖 Danh tính System Prompt (TXAZENPANEL)" icon={Bot}>
+          <div className="space-y-3 text-xs">
+            <p className="text-slate-300 leading-relaxed">
+              Khi tắt (khuyên dùng cho Cursor / Claude Code / Cline), gateway chuyển tiếp nguyên vẹn system prompt của IDE để không ảnh hưởng tool calling. Bật nếu muốn bot luôn nhận mình là TXAZENPANEL BOT.
+            </p>
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-ink-950/50 px-3 py-2.5">
+              <span className="font-semibold text-slate-200">Tiêm danh tính TXAZENPANEL BOT vào mọi request</span>
+              <Toggle
+                checked={Boolean(gateway.injectIdentity)}
+                onChange={(v) => void saveGateway({ injectIdentity: v }, v ? 'Đã bật tiêm danh tính bot' : 'Đã tắt tiêm danh tính (chuẩn IDE)')}
+              />
+            </label>
           </div>
         </Card>
       </div>
@@ -2420,7 +2556,7 @@ function ActivityTab() {
                   </span>
                   {l.tier && (
                     <span className="px-1.5 py-0.2 rounded font-bold text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-500/30">
-                      {l.tier === 'tier1' ? 'Tier 1' : l.tier === 'tier2' ? 'Tier 2' : 'Tier 3'}
+                      {l.tier === 'tier1' ? 'Tier 1' : l.tier === 'tier2' ? 'Tier 2' : l.tier === 'tier3' ? 'Tier 3' : l.tier === 'combo' ? `Combo${l.combo ? `: ${l.combo}` : ''}` : 'Custom'}
                     </span>
                   )}
                   <span className="text-purple-300 font-semibold">{l.model}</span>
@@ -2478,7 +2614,7 @@ function ActivityTab() {
                               <span className="mono truncate font-semibold text-slate-100">{l.model}</span>
                               {l.tier && (
                                 <span className="rounded bg-indigo-950 px-1.5 py-0.2 text-[10px] font-bold text-indigo-300 border border-indigo-500/30">
-                                  {l.tier === 'tier1' ? 'Tier 1' : l.tier === 'tier2' ? 'Tier 2' : 'Tier 3'}
+                                  {l.tier === 'tier1' ? 'Tier 1' : l.tier === 'tier2' ? 'Tier 2' : l.tier === 'tier3' ? 'Tier 3' : l.tier === 'combo' ? `Combo${l.combo ? `: ${l.combo}` : ''}` : 'Custom'}
                                 </span>
                               )}
                               {l.subAgent && <Badge tone="blue" className="text-[10px]">🤖 {l.subAgent}</Badge>}
@@ -2512,6 +2648,11 @@ function ActivityTab() {
                       <td className={cn(td, 'mono text-right text-slate-300')}>{(l.ms / 1000).toFixed(2)}s</td>
                       <td className={cn(td, 'mono text-right text-slate-400')}>
                         {l.promptTokens !== null ? `${l.promptTokens} / ${l.completionTokens ?? 0}` : '—'}
+                        {typeof l.costUsd === 'number' && l.costUsd > 0 && (
+                          <div className="text-[10px] text-amber-300 font-sans">
+                            ${l.costUsd.toFixed(5)}
+                          </div>
+                        )}
                         {Boolean(l.rtkSavedTokens) && (
                           <div className="text-[10px] text-emerald-400 font-sans">
                             ⚡ -{l.rtkSavedTokens} RTK
@@ -3878,9 +4019,11 @@ function NineRouterTab({
   const { host, rawIp, isTunnel } = usePublicHost();
 
   const effectiveHost = isTunnel ? (rawIp || host || window.location.hostname) : host;
-  const baseUrl = typeof window !== 'undefined'
-    ? `${window.location.protocol}//${effectiveHost.includes(':') ? `[${effectiveHost}]` : effectiveHost}${window.location.port ? `:${window.location.port}` : ''}/v1`
-    : 'http://127.0.0.1:3000/v1';
+  const originUrl = typeof window !== 'undefined'
+    ? `${window.location.protocol}//${effectiveHost.includes(':') ? `[${effectiveHost}]` : effectiveHost}${window.location.port ? `:${window.location.port}` : ''}`
+    : 'http://127.0.0.1:2083';
+  const baseUrl = `${originUrl}/zen/v1`;
+  const anthropicBaseUrl = `${originUrl}/zen`;
 
   const openRouterConfigured = providers.find((p) => p.id === 'openrouter')?.configured ?? false;
 
@@ -3969,24 +4112,26 @@ function NineRouterTab({
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <KeyRound className="size-3.5 text-purple-400" /> Chọn API Key phát ra:
+                <KeyRound className="size-3.5 text-purple-400" /> API Key gắn vào cấu hình:
               </label>
               <div className="flex items-center gap-2">
-                <select
+                <input
                   value={selectedKey}
                   onChange={(e) => setSelectedKey(e.target.value)}
+                  placeholder="Dán tzp_live_... hoặc dùng Master Key"
                   className="input text-xs h-9 flex-1 mono"
-                >
-                  <option value={gateway.apiKey}>Master Key ({gateway.apiKey.slice(0, 8)}...)</option>
-                  {keys.map((k) => (
-                    <option key={k.id} value={k.masked}>
-                      {k.name} ({k.masked})
-                    </option>
-                  ))}
-                </select>
+                />
+                {selectedKey !== gateway.apiKey && (
+                  <Button size="xs" variant="ghost" onClick={() => setSelectedKey(gateway.apiKey)}>
+                    Dùng Master
+                  </Button>
+                )}
                 <CopyButton value={selectedKey} />
               </div>
-              <p className="text-[11px] text-slate-400">Có thể tạo thêm key độc lập theo từng dự án ở tab "Cấp phát API Keys".</p>
+              <p className="text-[11px] text-slate-400">
+                Mặc định dùng Master Key ({gateway.apiKey.slice(0, 10)}…). Nếu muốn giới hạn RPM/Model theo dự án, tạo key ở tab "Cấp phát API Keys" rồi dán <code className="mono">tzp_live_...</code> vào đây.
+                {keys.length > 0 ? ` (Đang có ${keys.length} key đã cấp phát)` : ''}
+              </p>
             </div>
           </div>
 
@@ -4049,14 +4194,14 @@ function NineRouterTab({
                     <Terminal className="size-4 text-purple-400" /> Cấu hình Claude Code CLI (Anthropic)
                   </h4>
                   <CopyButton
-                    value={`export ANTHROPIC_BASE_URL="${baseUrl}"\nexport ANTHROPIC_API_KEY="${selectedKey}"\nclaude`}
+                    value={`export ANTHROPIC_BASE_URL="${anthropicBaseUrl}"\nexport ANTHROPIC_AUTH_TOKEN="${selectedKey}"\nclaude`}
                   />
                 </div>
                 <p className="text-xs text-slate-300">Chạy các câu lệnh sau trong terminal để trỏ Claude Code về AI Gateway:</p>
                 <pre className="rounded-xl bg-slate-900 p-3 text-xs font-mono text-emerald-300 border border-slate-800 overflow-x-auto">
-{`# 1. Đặt biến môi trường Endpoint & Key
-export ANTHROPIC_BASE_URL="${baseUrl}"
-export ANTHROPIC_API_KEY="${selectedKey}"
+{`# 1. Đặt biến môi trường Endpoint & Key (Claude Code tự gọi /v1/messages)
+export ANTHROPIC_BASE_URL="${anthropicBaseUrl}"
+export ANTHROPIC_AUTH_TOKEN="${selectedKey}"
 
 # 2. Khởi động Claude Code
 claude`}

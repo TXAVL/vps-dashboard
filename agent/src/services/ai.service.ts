@@ -10,30 +10,34 @@ interface ProviderDef {
   label: string;
   /** Endpoint tương thích OpenAI (dùng cho Open WebUI, n8n, Flowise...) */
   baseUrl: string;
+  supportsCustomUrl?: boolean;
   keyUrl: string;
   keyHint: string;
-  test(key: string): Promise<Response>;
+  test(key: string, baseUrl: string): Promise<Response>;
 }
 
 const timeout = () => AbortSignal.timeout(15_000);
+const bearerAuth = (key: string) => ({ Authorization: `Bearer ${key}` });
 
 export const AI_PROVIDERS: ProviderDef[] = [
   {
     id: 'openai',
     label: 'OpenAI (ChatGPT)',
     baseUrl: 'https://api.openai.com/v1',
+    supportsCustomUrl: true,
     keyUrl: 'https://platform.openai.com/api-keys',
     keyHint: 'sk-...',
-    test: (key) => fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` }, signal: timeout() }),
+    test: (key, baseUrl) => fetch(`${baseUrl}/models`, { headers: bearerAuth(key), signal: timeout() }),
   },
   {
     id: 'anthropic',
     label: 'Anthropic (Claude)',
     baseUrl: 'https://api.anthropic.com/v1',
+    supportsCustomUrl: true,
     keyUrl: 'https://console.anthropic.com/settings/keys',
     keyHint: 'sk-ant-...',
-    test: async (key) => {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
+    test: async (key, baseUrl) => {
+      const res = await fetch(`${baseUrl}/messages`, {
         method: 'POST',
         headers: {
           'x-api-key': key,
@@ -52,7 +56,7 @@ export const AI_PROVIDERS: ProviderDef[] = [
       const clone = res.clone();
       const text = await clone.text().catch(() => '');
       if (text.includes('not_found_error') || text.includes('model')) {
-        return fetch('https://api.anthropic.com/v1/models?limit=1', {
+        return fetch(`${baseUrl}/models?limit=1`, {
           headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
           signal: timeout(),
         });
@@ -78,7 +82,7 @@ export const AI_PROVIDERS: ProviderDef[] = [
     baseUrl: 'https://openrouter.ai/api/v1',
     keyUrl: 'https://openrouter.ai/settings/keys',
     keyHint: 'sk-or-...',
-    test: (key) => fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${key}` }, signal: timeout() }),
+    test: (key, baseUrl) => fetch(`${baseUrl}/key`, { headers: bearerAuth(key), signal: timeout() }),
   },
   {
     id: 'nvidia',
@@ -86,7 +90,41 @@ export const AI_PROVIDERS: ProviderDef[] = [
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     keyUrl: 'https://build.nvidia.com/settings/api-keys',
     keyHint: 'nvapi-...',
-    test: (key) => fetch('https://integrate.api.nvidia.com/v1/models', { headers: { Authorization: `Bearer ${key}` }, signal: timeout() }),
+    test: (key, baseUrl) => fetch(`${baseUrl}/models`, { headers: bearerAuth(key), signal: timeout() }),
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+    keyHint: 'sk-...',
+    test: (key, baseUrl) => fetch(`${baseUrl}/models`, { headers: bearerAuth(key), signal: timeout() }),
+  },
+  {
+    id: 'groq',
+    label: 'Groq (Siêu tốc / Free Tier)',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    keyUrl: 'https://console.groq.com/keys',
+    keyHint: 'gsk_...',
+    test: (key, baseUrl) => fetch(`${baseUrl}/models`, { headers: bearerAuth(key), signal: timeout() }),
+  },
+  {
+    id: '9router',
+    label: '9Router (Self-Hosted)',
+    baseUrl: 'http://127.0.0.1:20128/v1',
+    supportsCustomUrl: true,
+    keyUrl: 'https://github.com/decolua/9router',
+    keyHint: 'sk-9router-... hoặc local',
+    test: (key, baseUrl) => fetch(`${baseUrl}/models`, { headers: bearerAuth(key), signal: timeout() }),
+  },
+  {
+    id: 'custom',
+    label: 'Custom OpenAI-Compatible',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    supportsCustomUrl: true,
+    keyUrl: 'https://openrouter.ai/docs',
+    keyHint: 'sk-... hoặc local',
+    test: (key, baseUrl) => fetch(`${baseUrl}/models`, { headers: bearerAuth(key), signal: timeout() }),
   },
 ];
 
@@ -231,6 +269,7 @@ export interface AiAccountKey {
 interface StoredKey {
   key: string;
   keys?: AiAccountKey[];
+  baseUrl?: string;
   rotationStrategy?: 'round-robin' | 'fallback-only';
   savedAt: string;
   lastTest: { ok: boolean; at: string; message: string } | null;
@@ -245,6 +284,24 @@ export interface AiModel {
   /** USD / 1 triệu token (chỉ OpenRouter công khai giá qua API) */
   pricing: { prompt: number; completion: number } | null;
   description: string;
+  isFree?: boolean;
+}
+
+export interface OpenRouterStatus {
+  configured: boolean;
+  credits: { totalCredits: number; totalUsage: number; remaining: number } | null;
+  keyInfo: {
+    label: string;
+    isFreeTier: boolean;
+    limit: number | null;
+    limitRemaining: number | null;
+    usage: number;
+    usageDaily: number;
+    usageWeekly: number;
+    usageMonthly: number;
+  } | null;
+  freeModelsCount: number;
+  error?: string;
 }
 
 const modelCache = new Map<AiProviderId, { at: number; models: AiModel[] }>();
@@ -253,24 +310,29 @@ const roundRobinIndex = new Map<string, number>();
 
 const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
 
+function effectiveBaseUrl(def: { baseUrl: string }, stored?: StoredKey): string {
+  const custom = stored?.baseUrl?.trim().replace(/\/+$/, '');
+  return custom || def.baseUrl;
+}
+
 /** Tải danh sách model từ API của từng nhà cung cấp, chuẩn hoá về cùng 1 dạng */
-async function fetchModels(id: AiProviderId, key: string): Promise<AiModel[]> {
+async function fetchModels(id: AiProviderId, key: string, baseUrl: string): Promise<AiModel[]> {
   const get = async <T,>(url: string, headers: Record<string, string> = {}) => {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
     if (res.status === 401 || res.status === 403) throw badRequest('API key sai hoặc không có quyền liệt kê model');
     if (!res.ok) throw new HttpError(502, `Nhà cung cấp trả về lỗi ${res.status} khi tải danh sách model`);
     return (await res.json()) as T;
   };
-  const plain = (ids: string[]) => ids.map((m) => ({ id: m, name: m, contextLength: null, pricing: null, description: '' }));
+  const plain = (ids: string[], freeAll = false) => ids.map((m) => ({ id: m, name: m, contextLength: null, pricing: null, description: '', isFree: freeAll || m.endsWith(':free') }));
   switch (id) {
     case 'openai': {
-      const data = await get<{ data: { id: string }[] }>('https://api.openai.com/v1/models', bearer(key));
+      const data = await get<{ data: { id: string }[] }>(`${baseUrl}/models`, bearer(key));
       // Bỏ các model không dùng cho chat (embedding, audio, ảnh, moderation...)
       return plain(data.data.map((m) => m.id).filter((m) => /^(gpt|o\d|chatgpt)/.test(m) && !/(audio|realtime|transcribe|tts|image|search)/.test(m)).sort());
     }
     case 'anthropic': {
-      const data = await get<{ data: { id: string; display_name: string }[] }>('https://api.anthropic.com/v1/models?limit=100', { 'x-api-key': key, 'anthropic-version': '2023-06-01' });
-      return data.data.map((m) => ({ id: m.id, name: m.display_name, contextLength: null, pricing: null, description: '' }));
+      const data = await get<{ data: { id: string; display_name: string }[] }>(`${baseUrl}/models?limit=100`, { 'x-api-key': key, 'anthropic-version': '2023-06-01' });
+      return data.data.map((m) => ({ id: m.id, name: m.display_name, contextLength: null, pricing: null, description: '', isFree: false }));
     }
     case 'gemini': {
       const data = await get<{ models: { name: string; displayName: string; description?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[] }>(
@@ -279,23 +341,42 @@ async function fetchModels(id: AiProviderId, key: string): Promise<AiModel[]> {
       );
       return data.models
         .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
-        .map((m) => ({ id: m.name.replace(/^models\//, ''), name: m.displayName, contextLength: m.inputTokenLimit ?? null, pricing: null, description: m.description ?? '' }));
+        .map((m) => ({
+          id: m.name.replace(/^models\//, ''),
+          name: m.displayName,
+          contextLength: m.inputTokenLimit ?? null,
+          pricing: null,
+          description: m.description ?? '',
+          isFree: true,
+        }));
     }
     case 'openrouter': {
       const data = await get<{ data: { id: string; name: string; description?: string; context_length?: number; pricing?: { prompt: string; completion: string } }[] }>(
-        'https://openrouter.ai/api/v1/models',
+        `${baseUrl}/models`,
         bearer(key),
       );
-      return data.data.map((m) => ({
-        id: m.id,
-        name: m.name,
-        contextLength: m.context_length ?? null,
-        pricing: m.pricing ? { prompt: Number(m.pricing.prompt) * 1e6, completion: Number(m.pricing.completion) * 1e6 } : null,
-        description: m.description ?? '',
-      }));
+      return data.data.map((m) => {
+        const pricing = m.pricing ? { prompt: Number(m.pricing.prompt) * 1e6, completion: Number(m.pricing.completion) * 1e6 } : null;
+        const isFree = m.id.endsWith(':free') || (pricing !== null && pricing.prompt === 0 && pricing.completion === 0);
+        return {
+          id: m.id,
+          name: m.name,
+          contextLength: m.context_length ?? null,
+          pricing,
+          description: m.description ?? '',
+          isFree,
+        };
+      });
     }
-    case 'nvidia': {
-      const data = await get<{ data: { id: string }[] }>('https://integrate.api.nvidia.com/v1/models', bearer(key));
+    case 'nvidia':
+    case 'groq': {
+      const data = await get<{ data: { id: string }[] }>(`${baseUrl}/models`, bearer(key));
+      return plain(data.data.map((m) => m.id).sort(), true);
+    }
+    case 'deepseek':
+    case '9router':
+    case 'custom': {
+      const data = await get<{ data: { id: string; owned_by?: string }[] }>(`${baseUrl}/models`, bearer(key));
       return plain(data.data.map((m) => m.id).sort());
     }
   }
@@ -321,6 +402,9 @@ export class AiService {
       const accounts = this.getAccounts(def.id);
       return {
         ...def,
+        defaultBaseUrl: def.baseUrl,
+        baseUrl: effectiveBaseUrl(def, item),
+        supportsCustomUrl: Boolean(def.supportsCustomUrl),
         configured: Boolean(item && (item.key || (item.keys && item.keys.length > 0))),
         masked: item ? maskKey(item.key) : null,
         savedAt: item?.savedAt ?? null,
@@ -373,10 +457,11 @@ export class AiService {
     return list;
   }
 
-  async save(id: string, input: unknown): Promise<void> {
+  async save(id: string, input: unknown, customBaseUrl?: string): Promise<void> {
     const def = provider(id);
     const stored = load();
     const existing = stored[def.id];
+    const minLen = def.supportsCustomUrl ? 3 : 10;
 
     // Hỗ trợ nhập chuỗi nhiều dòng hoặc nhiều key
     let lines: string[] = [];
@@ -384,9 +469,9 @@ export class AiService {
       lines = input
         .split(/[\r\n,]+/)
         .map((s) => s.trim())
-        .filter((s) => s.length >= 10);
+        .filter((s) => s.length >= minLen);
     } else if (Array.isArray(input)) {
-      lines = input.map((s) => String(s).trim()).filter((s) => s.length >= 10);
+      lines = input.map((s) => String(s).trim()).filter((s) => s.length >= minLen);
     }
 
     if (lines.length === 0) throw badRequest('Vui lòng nhập ít nhất một API key hợp lệ');
@@ -400,9 +485,12 @@ export class AiService {
       lastUsedAt: new Date().toISOString(),
     }));
 
+    const baseUrl = customBaseUrl?.trim() ? this.normalizeBaseUrl(customBaseUrl) : existing?.baseUrl;
+
     stored[def.id] = {
       key: accounts[0].key,
       keys: accounts,
+      ...(baseUrl ? { baseUrl } : {}),
       savedAt: new Date().toISOString(),
       lastTest: null,
       defaultModel: existing?.defaultModel ?? null,
@@ -413,11 +501,30 @@ export class AiService {
     await this.test(id).catch(() => undefined);
   }
 
+  private normalizeBaseUrl(raw: string): string {
+    const cleaned = raw.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\/.+/i.test(cleaned)) throw badRequest('Base URL phải bắt đầu bằng http:// hoặc https://');
+    return cleaned;
+  }
+
+  setBaseUrl(id: string, baseUrl: string | null): void {
+    const def = provider(id);
+    if (!def.supportsCustomUrl) throw badRequest(`${def.label} không hỗ trợ đổi Base URL`);
+    const stored = load();
+    const item = stored[def.id];
+    if (!item) throw badRequest('Chưa kết nối API key cho nhà cung cấp này');
+    const clean = baseUrl?.trim() ? this.normalizeBaseUrl(baseUrl) : undefined;
+    stored[def.id] = { ...item, baseUrl: clean };
+    modelCache.delete(def.id);
+    writeJson(FILE, stored);
+  }
+
   /** Thêm 1 account mới vào pool */
   async addAccount(id: string, key: string, name?: string): Promise<AiAccountKey[]> {
     const def = provider(id);
     const cleanKey = key.trim();
-    if (cleanKey.length < 10) throw badRequest('API key không hợp lệ');
+    const minLen = def.supportsCustomUrl ? 3 : 10;
+    if (cleanKey.length < minLen) throw badRequest('API key không hợp lệ');
 
     const stored = load();
     const item = stored[def.id] ?? {
@@ -586,10 +693,11 @@ export class AiService {
     const item = stored[def.id];
     if (!item) throw badRequest('Chưa lưu API key cho nhà cung cấp này');
     const keyToTest = item.key;
+    const baseUrl = effectiveBaseUrl(def, item);
     const primaryAccId = item.keys?.[0]?.id ?? 'acc_default';
     let result: { ok: boolean; message: string };
     try {
-      const res = await def.test(keyToTest);
+      const res = await def.test(keyToTest, baseUrl);
       if (res.ok) {
         result = { ok: true, message: 'API key hợp lệ & Kết nối tốt' };
         this.markAccountSuccess(def.id, primaryAccId);
@@ -616,9 +724,11 @@ export class AiService {
     if (accounts.length === 0) throw badRequest('Chưa kết nối API key cho nhà cung cấp này');
     const cached = modelCache.get(def.id);
     if (cached && !refresh && Date.now() - cached.at < 30 * 60_000) return cached.models;
+    const stored = load();
+    const baseUrl = effectiveBaseUrl(def, stored[def.id]);
     // Ưu tiên dùng account active đầu tiên để fetch
     const activeAcc = accounts.find((a) => a.status === 'active') ?? accounts[0];
-    const models = await fetchModels(def.id, activeAcc.key);
+    const models = await fetchModels(def.id, activeAcc.key, baseUrl);
     modelCache.set(def.id, { at: Date.now(), models });
     return models;
   }
@@ -660,22 +770,103 @@ export class AiService {
     return {
       account: selected,
       key: selected.key,
-      baseUrl: def.baseUrl,
+      baseUrl: effectiveBaseUrl(def, item),
       defaultModel: item?.defaultModel ?? null,
       poolSize: accounts.length,
     };
   }
 
-  /** Lấy danh sách toàn bộ accounts active của 1 provider để fallback nội bộ khi request lỗi */
-  getActiveAccounts(id: string): { account: AiAccountKey; key: string; baseUrl: string }[] {
+  /** Lấy danh sách accounts theo thứ tự ưu tiên (failover giữ nguyên thứ tự, round-robin xoay vòng qua account active) */
+  getActiveAccounts(id: string, strategy: 'failover' | 'round-robin' = 'failover'): { account: AiAccountKey; key: string; baseUrl: string }[] {
     const def = AI_PROVIDERS.find((p) => p.id === id);
     if (!def) return [];
     const accounts = this.getAccounts(def.id);
-    return accounts.map((account) => ({
+    if (!accounts.length) return [];
+    const stored = load();
+    const baseUrl = effectiveBaseUrl(def, stored[def.id]);
+
+    const active = accounts.filter((a) => a.status === 'active');
+    const limited = accounts
+      .filter((a) => a.status === 'rate_limited')
+      .sort((a, b) => (a.rateLimitedUntil ?? 0) - (b.rateLimitedUntil ?? 0));
+    const errored = accounts.filter((a) => a.status === 'error');
+
+    let orderedActive = active;
+    if (strategy === 'round-robin' && active.length > 1) {
+      const idx = (roundRobinIndex.get(def.id) ?? 0) % active.length;
+      roundRobinIndex.set(def.id, (idx + 1) % active.length);
+      orderedActive = [...active.slice(idx), ...active.slice(0, idx)];
+    }
+
+    // Ưu tiên account active; chỉ thử limited/errored nếu không còn active hoặc tất cả active fail
+    const combined = orderedActive.length > 0 ? [...orderedActive, ...limited] : [...limited, ...errored];
+    return combined.map((account) => ({
       account,
       key: account.key,
-      baseUrl: def.baseUrl,
+      baseUrl,
     }));
+  }
+
+  /** Ước tính chi phí USD dựa trên bảng giá model đã cache (OpenRouter) */
+  estimateCostUsd(providerId: AiProviderId, modelId: string, promptTokens: number | null, completionTokens: number | null): number | null {
+    if (promptTokens === null && completionTokens === null) return null;
+    const cached = modelCache.get(providerId)?.models;
+    const found = cached?.find((m) => m.id === modelId);
+    if (!found?.pricing) return null;
+    const inCost = ((promptTokens ?? 0) / 1_000_000) * found.pricing.prompt;
+    const outCost = ((completionTokens ?? 0) / 1_000_000) * found.pricing.completion;
+    return +(inCost + outCost).toFixed(6);
+  }
+
+  /** Thông tin tín dụng & hạn mức OpenRouter (credits + key info + số model miễn phí) */
+  async openRouterStatus(): Promise<OpenRouterStatus> {
+    const accounts = this.getAccounts('openrouter');
+    if (accounts.length === 0) {
+      return { configured: false, credits: null, keyInfo: null, freeModelsCount: 0 };
+    }
+    const active = accounts.find((a) => a.status === 'active') ?? accounts[0];
+    const baseUrl = effectiveBaseUrl(provider('openrouter'), load().openrouter);
+    try {
+      const [keyRes, creditsRes, models] = await Promise.all([
+        fetch(`${baseUrl}/key`, { headers: bearer(active.key), signal: timeout() }).catch(() => null),
+        fetch(`${baseUrl}/credits`, { headers: bearer(active.key), signal: timeout() }).catch(() => null),
+        this.models('openrouter').catch(() => [] as AiModel[]),
+      ]);
+
+      let keyInfo: OpenRouterStatus['keyInfo'] = null;
+      if (keyRes?.ok) {
+        const kd = ((await keyRes.json()) as { data?: Record<string, unknown> }).data ?? {};
+        keyInfo = {
+          label: String(kd.label ?? active.name),
+          isFreeTier: Boolean(kd.is_free_tier),
+          limit: typeof kd.limit === 'number' ? kd.limit : null,
+          limitRemaining: typeof kd.limit_remaining === 'number' ? kd.limit_remaining : null,
+          usage: Number(kd.usage ?? 0),
+          usageDaily: Number(kd.usage_daily ?? 0),
+          usageWeekly: Number(kd.usage_weekly ?? 0),
+          usageMonthly: Number(kd.usage_monthly ?? 0),
+        };
+      }
+
+      let credits: OpenRouterStatus['credits'] = null;
+      if (creditsRes?.ok) {
+        const cd = ((await creditsRes.json()) as { data?: { total_credits?: number; total_usage?: number } }).data;
+        if (cd) {
+          const totalCredits = Number(cd.total_credits ?? 0);
+          const totalUsage = Number(cd.total_usage ?? 0);
+          credits = { totalCredits, totalUsage, remaining: Math.max(0, +(totalCredits - totalUsage).toFixed(4)) };
+        }
+      }
+
+      return {
+        configured: true,
+        credits,
+        keyInfo,
+        freeModelsCount: models.filter((m) => m.isFree || m.id.endsWith(':free')).length,
+      };
+    } catch (err) {
+      return { configured: true, credits: null, keyInfo: null, freeModelsCount: 0, error: (err as Error).message };
+    }
   }
 
   /** Key + endpoint để bơm vào docker-compose của các app AI */
@@ -684,7 +875,7 @@ export class AiService {
     const ai: ComposeContext['ai'] = {};
     for (const def of AI_PROVIDERS) {
       const item = stored[def.id];
-      if (item) ai[def.id] = { key: item.key, baseUrl: def.baseUrl };
+      if (item) ai[def.id] = { key: item.key, baseUrl: effectiveBaseUrl(def, item) };
     }
     return { ai };
   }

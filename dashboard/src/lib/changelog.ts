@@ -9,6 +9,36 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.10.1',
+    date: '2026-11-29',
+    highlights: [
+      {
+        title: '🚀 App Store: Xác minh HTTP 200 trước khi báo thành công',
+        items: [
+          'Khi cài đặt, cấu hình lại, bật/restart hoặc cập nhật ứng dụng có cổng web, ZenPanel chờ và kiểm tra HTTP 200 (theo dõi redirect) và trạng thái container sống trước khi đánh dấu thành công.',
+          'Nếu container crash hoặc cổng không trả về HTTP 200, tự động hiển thị log container lỗi và dọn sạch thay vì báo thành công giả.',
+        ],
+      },
+      {
+        title: '🎨 Sửa nhận diện & tô màu Logs chính xác',
+        items: [
+          'Chuẩn hoá bộ phân loại log thống nhất cho Nhật ký, Ứng dụng nền, Dịch vụ và Docker Container.',
+          'Không còn tô đỏ nhầm các dòng stderr chứa log [INFO], │ INFO │, [SUCCESS] hay câu phủ định như "0 errors", "error_log".',
+          'Hỗ trợ log JSON (Pino/Caddy/Fastify), pipe logger (│ WARNING │), và access log HTTP chuẩn (tránh nhận nhầm số cuối dòng).',
+        ],
+      },
+      {
+        title: '🔀 Hoàn thiện AI Gateway (9Router & OpenRouter) + AI MCP',
+        items: [
+          'Thêm nhà cung cấp 9Router (Self-Hosted), DeepSeek, Groq và Custom OpenAI-Compatible (tuỳ chỉnh Base URL).',
+          'Hiển thị số dư OpenRouter Credits, hạn mức key, lọc model :free và đặt nhanh Tier 3 (Free Safety Net).',
+          'Sửa cơ chế xoay vòng Failover / Round-Robin giữa các tài khoản; đếm token & chi phí USD cả khi streaming SSE.',
+          'Mở rộng MCP lên 22 công cụ (quản lý & đọc log bots chạy nền, Docker logs, Cron, cấu hình AI Gateway), hỗ trợ Resources & Prompts cùng trình kiểm thử trực tiếp trong trang API & MCP.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.10.0',
     date: '2026-11-11',
     highlights: [

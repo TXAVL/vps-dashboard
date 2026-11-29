@@ -1,9 +1,10 @@
 // ZenPanel - Hướng dẫn + prompt kết nối MCP cho các AI agent / IDE phổ biến, và nhật ký các lần AI gọi MCP
 import { useState } from 'react';
-import { ScrollText, Sparkles, Terminal, Trash2 } from 'lucide-react';
+import { Link } from 'react-router';
+import { Play, ScrollText, Sparkles, Terminal, Trash2, Wrench } from 'lucide-react';
 import { useFeedback } from '../components/feedback';
-import { Badge, Button, Card, CopyButton, EmptyState, ErrorBox, Notice, SearchInput, Select, Spinner, cn, td, th, tr } from '../components/ui';
-import { del } from '../lib/api';
+import { Badge, Button, Card, CopyButton, EmptyState, ErrorBox, SearchInput, Select, Spinner, cn, td, th, tr } from '../components/ui';
+import { del, post } from '../lib/api';
 import { formatDate, formatRelative } from '../lib/format';
 import { useApi } from '../lib/hooks';
 
@@ -151,8 +152,8 @@ ${client.config(url, token)}
 3. Khởi động lại / tải lại MCP rồi gọi công cụ get_system_status để kiểm tra kết nối, và báo kết quả cho tôi.
 
 Quy tắc khi dùng ZenPanel MCP:
-- Ưu tiên công cụ chỉ đọc (get_system_status, list_services, list_processes, list_containers, list_websites, firewall_status, list_log_sources, read_log) để chẩn đoán trước.
-- Công cụ thay đổi (control_service, container_action, optimize_ram, create_backup) chỉ gọi khi tôi yêu cầu rõ; luôn nói rõ sẽ làm gì trước khi gọi.
+- Ưu tiên công cụ chỉ đọc (get_system_status, list_services, list_processes, list_procs, read_proc_log, list_containers, container_logs, list_websites, firewall_status, list_log_sources, read_log, list_tasks, ai_gateway_status, ai_list_models, ai_gateway_logs) để chẩn đoán trước.
+- Công cụ thay đổi (control_service, control_proc, container_action, optimize_ram, create_backup, run_task, ai_set_routing) chỉ gọi khi tôi yêu cầu rõ; luôn nói rõ sẽ làm gì trước khi gọi.
 - Không dừng hay khởi động lại dịch vụ ZenPanel. Không in token ra màn hình hoặc commit token vào git.
 - Trả lời bằng tiếng Việt.`;
 }
@@ -196,7 +197,7 @@ export function McpClients({ origin, token }: { origin: string; token: string })
             <span>Dán vào: <b className="text-slate-200">{client.where}</b></span>
           </div>
           <Code label="Cấu hình" code={client.config(url, token)} />
-          {client.note && <Notice tone="amber">{client.note}</Notice>}
+          {client.note && <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-200">{client.note}</div>}
           <div>
             <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-300">
               <Sparkles className="size-3.5 text-amber-300" /> Prompt để AI tự cấu hình giúp bạn
@@ -205,6 +206,127 @@ export function McpClients({ origin, token }: { origin: string; token: string })
           </div>
         </div>
       </div>
+    </Card>
+  );
+}
+
+interface McpCatalog {
+  protocol: string;
+  tools: { name: string; category: string; description: string; write: boolean; inputSchema: Record<string, unknown> }[];
+  resources: { uri: string; name: string; description: string; mimeType: string }[];
+  prompts: { name: string; description: string; arguments: { name: string; description: string; required?: boolean }[] }[];
+}
+
+const CAT_LABEL: Record<string, string> = { system: 'Hệ thống', procs: 'Bot / Ứng dụng nền', docker: 'Docker', ai: 'AI Gateway', ops: 'Vận hành' };
+
+export function McpInspector() {
+  const catalog = useApi<McpCatalog>('/api/mcp/tools');
+  const [selected, setSelected] = useState('list_procs');
+  const [argsText, setArgsText] = useState('{}');
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; ms: number; data: unknown } | null>(null);
+  const { toast } = useFeedback();
+
+  const currentTool = catalog.data?.tools.find((t) => t.name === selected) ?? catalog.data?.tools[0];
+
+  const runTest = async () => {
+    if (!currentTool) return;
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = argsText.trim() ? (JSON.parse(argsText) as Record<string, unknown>) : {};
+    } catch {
+      toast('Tham số JSON không hợp lệ', 'error');
+      return;
+    }
+    setRunning(true);
+    try {
+      const res = await post<{ ok: boolean; ms: number; data: unknown }>('/api/mcp/test', { tool: currentTool.name, args: parsed });
+      setResult(res);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <Card
+      title={`Danh mục & Kiểm thử MCP (${catalog.data?.tools.length ?? 0} tools · ${catalog.data?.resources.length ?? 0} resources · ${catalog.data?.prompts.length ?? 0} prompts)`}
+      icon={Wrench}
+      actions={
+        <Link to="/ai" className="text-xs font-semibold text-zen-blue hover:underline">
+          Mở AI Gateway →
+        </Link>
+      }
+    >
+      {catalog.error ? (
+        <ErrorBox message={catalog.error} onRetry={catalog.reload} />
+      ) : !catalog.data ? (
+        <Spinner />
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-[1.1fr_1fr]">
+          <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+            {catalog.data.tools.map((t) => (
+              <button
+                key={t.name}
+                type="button"
+                onClick={() => {
+                  setSelected(t.name);
+                  setArgsText('{}');
+                  setResult(null);
+                }}
+                className={cn(
+                  'w-full rounded-xl border p-2.5 text-left transition',
+                  currentTool?.name === t.name
+                    ? 'border-zen-blue bg-zen-blue/10'
+                    : 'border-slate-800 bg-ink-950/50 hover:border-slate-700',
+                )}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="mono text-xs font-bold text-white">{t.name}</span>
+                  <Badge tone="slate">{CAT_LABEL[t.category] ?? t.category}</Badge>
+                  <Badge tone={t.write ? 'amber' : 'green'}>{t.write ? 'Thay đổi' : 'Chỉ đọc'}</Badge>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">{t.description}</p>
+              </button>
+            ))}
+          </div>
+          <div className="space-y-3 rounded-2xl border border-slate-800 bg-ink-950/60 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="mono text-sm font-bold text-white">{currentTool?.name}</div>
+                <div className="text-xs text-slate-400">{currentTool?.description}</div>
+              </div>
+              <Button size="sm" variant="primary" icon={Play} loading={running} onClick={() => void runTest()}>
+                Chạy thử
+              </Button>
+            </div>
+            <div>
+              <div className="mb-1 text-xs font-semibold text-slate-400">Arguments (JSON)</div>
+              <textarea
+                className="input mono h-20 text-xs"
+                value={argsText}
+                onChange={(e) => setArgsText(e.target.value)}
+                placeholder="{}"
+              />
+            </div>
+            {result && (
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs text-slate-400">
+                  <span>Kết quả ({result.ms} ms)</span>
+                  <CopyButton value={typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2)} />
+                </div>
+                <pre className="mono max-h-56 overflow-auto whitespace-pre-wrap rounded-xl bg-black/50 p-3 text-[11px] text-emerald-200">
+                  {typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2)}
+                </pre>
+              </div>
+            )}
+            <div className="border-t border-slate-800 pt-2 text-[11px] text-slate-500">
+              Resources: {catalog.data.resources.map((r) => r.uri).join(' · ')}
+            </div>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }

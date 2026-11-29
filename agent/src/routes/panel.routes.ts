@@ -85,7 +85,8 @@ export async function panelRoutes(
   // ------------------------------------------------------------ AI providers
   app.get('/api/ai/providers', async () => ai.list());
   app.put('/api/ai/providers/:id', async (req) => {
-    await ai.save((req.params as { id: string }).id, (req.body as { key?: string } | undefined)?.key);
+    const body = (req.body ?? {}) as { key?: string; baseUrl?: string };
+    await ai.save((req.params as { id: string }).id, body.key, body.baseUrl);
     return ai.list();
   });
   app.post('/api/ai/providers/:id/test', async (req) => ai.test((req.params as { id: string }).id));

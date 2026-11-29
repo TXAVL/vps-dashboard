@@ -439,9 +439,11 @@ export interface AiAccountKey {
 }
 
 export interface AiProvider {
-  id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'nvidia';
+  id: 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'nvidia' | 'deepseek' | 'groq' | '9router' | 'custom';
   label: string;
   baseUrl: string;
+  defaultBaseUrl?: string;
+  supportsCustomUrl?: boolean;
   keyUrl: string;
   keyHint: string;
   configured: boolean;

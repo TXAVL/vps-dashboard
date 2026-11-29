@@ -7,6 +7,7 @@ import { Badge, Button, Card, ErrorBox, IconButton, Modal, PageHeader, SearchInp
 import { get, post } from '../lib/api';
 import { formatBytes } from '../lib/format';
 import { useApi, useLocalStorage } from '../lib/hooks';
+import { logLineClass } from '../lib/logClassify';
 import type { ServiceInfo } from '../lib/types';
 
 const stateTone: Record<ServiceInfo['state'], Tone> = { running: 'green', stopped: 'slate', starting: 'blue', stopping: 'amber', failed: 'red', unknown: 'slate' };
@@ -265,7 +266,7 @@ export default function Services() {
         ) : (
           <div className="mono max-h-[65vh] overflow-auto rounded-xl bg-[#0a0e17] p-4 text-xs leading-relaxed">
             {(logs?.content ?? '').split('\n').map((line, i) => (
-              <div key={i} className={cn('whitespace-pre-wrap break-all', /(error|failed|fatal|lỗi)/i.test(line) ? 'text-rose-300' : /warn/i.test(line) ? 'text-amber-300' : 'text-slate-300')}>
+              <div key={i} className={cn('whitespace-pre-wrap break-all', logLineClass(line))}>
                 {line}
               </div>
             ))}

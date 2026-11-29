@@ -39,6 +39,11 @@ export async function aiPanelRoutes(app: FastifyInstance, deps: { ai: AiService;
     ai.setDefaultModel((req.params as Params).id, (req.body as { model?: string | null } | undefined)?.model ?? null);
     return ai.list();
   });
+  app.put('/api/ai/providers/:id/base-url', async (req) => {
+    ai.setBaseUrl((req.params as Params).id, (req.body as { baseUrl?: string | null } | undefined)?.baseUrl ?? null);
+    return ai.list();
+  });
+  app.get('/api/ai/openrouter/status', async () => ai.openRouterStatus());
   app.post('/api/ai/providers/:id/accounts', async (req) => {
     const body = (req.body ?? {}) as { key?: string; name?: string };
     await ai.addAccount((req.params as Params).id, body.key ?? '', body.name);
@@ -488,12 +493,19 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
         { id: 'tier1', object: 'model', owned_by: 'zenpanel', name: `Tier 1: High Performance (${s.tier1Model || 'Chưa cấu hình'})`, context_length: 128000 },
         { id: 'tier2', object: 'model', owned_by: 'zenpanel', name: `Tier 2: Fast & Low-cost (${s.tier2Model || 'Chưa cấu hình'})`, context_length: 128000 },
         { id: 'tier3', object: 'model', owned_by: 'zenpanel', name: `Tier 3: Free / Fallback (${s.tier3Model || 'Chưa cấu hình'})`, context_length: 128000 },
+        ...s.combos.map((c) => ({
+          id: c.name,
+          object: 'model',
+          owned_by: 'zenpanel-combo',
+          name: `Combo (${c.strategy}): ${c.models.join(' → ')}`,
+          context_length: 128000,
+        })),
       ];
       return {
         object: 'list',
         data: [
           ...virtualModels,
-          ...realModels.map((m) => ({ id: m.id, object: 'model', owned_by: m.provider, name: m.name, context_length: m.contextLength, pricing: m.pricing })),
+          ...realModels.map((m) => ({ id: m.id, object: 'model', owned_by: m.provider, name: m.name, context_length: m.contextLength, pricing: m.pricing, is_free: m.isFree ?? false })),
         ],
       };
     });

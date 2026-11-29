@@ -1,5 +1,7 @@
 // ZenPanel - Kho ứng dụng 1-Click: sinh docker-compose.yml vào ~/.zenpanel/apps/<id> rồi "compose up"
 import { mkdir, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { generatePassword } from '../core/auth.js';
 import net from 'node:net';
@@ -14,7 +16,7 @@ import type { AppTunnelService } from './apptunnel.service.js';
 import type { DockerContainer, DockerService } from './docker.service.js';
 import type { TunnelState } from './tunnel.service.js';
 
-/** Đợi tới khi cổng TCP trên máy nhận kết nối (app khởi động xong) */
+/** Đợi tới khi cổng TCP trên máy nhận kết nối (dùng cho database / dịch vụ non-HTTP) */
 async function waitForPort(port: number, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -29,6 +31,46 @@ async function waitForPort(port: number, timeoutMs: number): Promise<boolean> {
     await new Promise((r) => setTimeout(r, 1500));
   }
   return false;
+}
+
+/** Gửi HTTP/HTTPS request tới cổng local, tự theo dõi redirect 3xx (tối đa 5 lần) để kiểm tra mã trạng thái thực tế */
+async function probeHttp(targetUrl: string, redirectsLeft = 5): Promise<{ status: number; finalUrl: string } | { error: string }> {
+  return new Promise((resolve) => {
+    const parsed = new URL(targetUrl);
+    const client = parsed.protocol === 'https:' ? https : http;
+    const req = client.request(
+      parsed,
+      {
+        method: 'GET',
+        timeout: 4000,
+        rejectUnauthorized: false,
+        headers: { 'User-Agent': 'ZenPanel-HealthProbe/1.0', Accept: '*/*' },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const location = res.headers.location;
+        res.resume();
+        if (location && [301, 302, 303, 307, 308].includes(status) && redirectsLeft > 0) {
+          try {
+            const nextUrl = new URL(location, parsed).toString();
+            void probeHttp(nextUrl, redirectsLeft - 1).then(resolve);
+            return;
+          } catch {
+            // URL redirect không hợp lệ → trả status hiện tại
+          }
+        }
+        resolve({ status, finalUrl: targetUrl });
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ error: 'timeout' });
+    });
+    req.on('error', (err) => {
+      resolve({ error: err.message });
+    });
+    req.end();
+  });
 }
 
 export interface InstalledApp {
@@ -731,6 +773,69 @@ export class AppStoreService {
     }
   }
 
+  /** Kiểm tra chắc chắn container sống và cổng dịch vụ thực sự sẵn sàng (webPort phải trả về HTTP 200) */
+  private async waitForServiceReady(app: AppDefinition, params: Record<string, string>, timeoutMs = 120_000): Promise<void> {
+    const proj = projectName(app.id);
+    const cName = containerName(app.id);
+    const webPortNum = app.webPort && params[app.webPort] ? Number(params[app.webPort]) : null;
+    const isHttpApp = Boolean(webPortNum) || (app.id === 'ollama' && Boolean(params.port));
+    const httpPort = webPortNum ?? (app.id === 'ollama' && params.port ? Number(params.port) : null);
+    const tcpPort = !isHttpApp && params.port && isPort(Number(params.port)) ? Number(params.port) : null;
+
+    if (!httpPort && !tcpPort) return;
+
+    const logTailOnError = async () => {
+      const tail = await this.docker.logs(cName, 25).catch(() => '');
+      if (tail.trim()) jobLog(`--- Log cuối của ${cName} ---\n${tail.trim()}`);
+    };
+
+    const assertContainerAlive = async () => {
+      const list = await this.docker.containers().catch(() => [] as DockerContainer[]);
+      const own = list.filter((c) => c.project === proj || c.name.replace(/^\//, '').startsWith(cName));
+      const dead = own.find((c) => c.state === 'exited' || c.state === 'dead');
+      if (dead) {
+        await logTailOnError();
+        throw new Error(`Container ${dead.name} đã thoát (${dead.status}) trước khi cổng sẵn sàng.`);
+      }
+    };
+
+    if (httpPort) {
+      const scheme = app.webScheme ?? 'http';
+      const url = `${scheme}://127.0.0.1:${httpPort}/`;
+      jobStep(`Kiểm tra HTTP 200 trên cổng ${httpPort}`);
+      jobLog(`Đang chờ ${url} trả về HTTP 200...`);
+      const deadline = Date.now() + timeoutMs;
+      let lastDetail = 'chưa có phản hồi';
+      while (Date.now() < deadline) {
+        await assertContainerAlive();
+        const probe = await probeHttp(url);
+        if ('status' in probe) {
+          if (probe.status === 200) {
+            jobLog(`✔ Cổng ${httpPort} (${scheme.toUpperCase()}) đã trả về HTTP 200 OK (${probe.finalUrl})`);
+            return;
+          }
+          lastDetail = `HTTP ${probe.status}`;
+        } else {
+          lastDetail = probe.error;
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      await logTailOnError();
+      throw new Error(`Cổng ${httpPort} chưa trả về HTTP 200 sau ${Math.round(timeoutMs / 1000)}s (trạng thái cuối: ${lastDetail}). Cài đặt / khởi động thất bại!`);
+    }
+
+    if (tcpPort) {
+      jobStep(`Kiểm tra cổng TCP ${tcpPort}`);
+      const ok = await waitForPort(tcpPort, 45_000);
+      await assertContainerAlive();
+      if (!ok) {
+        await logTailOnError();
+        throw new Error(`Cổng TCP ${tcpPort} không phản hồi sau 45s.`);
+      }
+      jobLog(`✔ Cổng TCP ${tcpPort} đã mở và nhận kết nối`);
+    }
+  }
+
   async install(id: string, params: Record<string, string>): Promise<void> {
     const app = findApp(id);
     jobStep('Kiểm tra máy chủ');
@@ -765,6 +870,7 @@ export class AppStoreService {
       await this.docker.compose([...project, 'pull'], dir);
       jobStep('Khởi động container');
       await this.docker.compose([...project, 'up', '-d', '--remove-orphans'], dir);
+      await this.waitForServiceReady(app, params, 120_000);
     } catch (err) {
       // Dọn dẹp nếu cài thất bại để có thể cài lại
       await this.docker.compose([...project, 'down'], dir).catch(() => undefined);
@@ -772,15 +878,11 @@ export class AppStoreService {
     }
     installed.upsert({ id, params, installedAt: new Date().toISOString() });
 
-    let ready = true;
     if (app.webPort && params[app.webPort]) {
-      jobStep('Chờ ứng dụng sẵn sàng');
-      ready = await waitForPort(Number(params[app.webPort]), 45_000);
-      jobLog(ready ? `✔ Cổng web ${params[app.webPort]} đã phản hồi` : `⚠ Cổng ${params[app.webPort]} chưa phản hồi sau 45 giây — app có thể vẫn đang khởi tạo lần đầu, hãy thử mở lại sau ít phút.`);
       jobLog(`
 ➜ Mở app: bấm "Truy cập" trên thẻ ${app.name} → "Bật link public", hoặc http://<IP máy chủ>:${params[app.webPort]}`);
     }
-    jobResult({ appId: id, webPort: app.webPort ? Number(params[app.webPort]) : null, ready });
+    jobResult({ appId: id, webPort: app.webPort ? Number(params[app.webPort]) : null, ready: true });
   }
 
   /** Đổi tham số / nạp lại API key AI rồi tạo lại container (dữ liệu trong volume giữ nguyên) */
@@ -793,6 +895,7 @@ export class AppStoreService {
     }
     const dir = await this.writeFiles(app, params);
     await this.docker.compose(['-p', projectName(id), 'up', '-d', '--remove-orphans'], dir);
+    await this.waitForServiceReady(app, params, 90_000);
     installed.upsert({ ...record, params });
     // Đổi cổng thì tunnel phải trỏ sang cổng mới
     if (app.webPort && this.tunnels.state(id).enabled && params[app.webPort] !== record.params[app.webPort]) {
@@ -863,15 +966,21 @@ export class AppStoreService {
       await this.docker.compose([...project, 'pull'], dir);
       jobStep('Tạo lại container');
       const out = await this.docker.compose([...project, 'up', '-d', '--remove-orphans'], dir);
-      jobLog(out || `✓ Cập nhật ${app.name} thành công!`);
+      if (out) jobLog(out);
+      if (record) await this.waitForServiceReady(app, record.params, 90_000);
+      jobLog(`✓ Cập nhật ${app.name} thành công!`);
     } else if (action === 'start') {
       jobLog(`Đang khởi động ứng dụng ${app.name}...`);
       const out = await this.docker.compose([...project, 'up', '-d'], dir);
-      jobLog(out || `✓ Khởi động ${app.name} thành công!`);
+      if (out) jobLog(out);
+      if (record) await this.waitForServiceReady(app, record.params, 90_000);
+      jobLog(`✓ Khởi động ${app.name} thành công!`);
     } else if (action === 'restart') {
       jobLog(`Đang khởi động lại ứng dụng ${app.name}...`);
       const out = await this.docker.compose([...project, 'restart'], dir);
-      jobLog(out || `✓ Khởi động lại ${app.name} thành công!`);
+      if (out) jobLog(out);
+      if (record) await this.waitForServiceReady(app, record.params, 90_000);
+      jobLog(`✓ Khởi động lại ${app.name} thành công!`);
     } else {
       jobLog(`Đang dừng ứng dụng ${app.name}...`);
       try {

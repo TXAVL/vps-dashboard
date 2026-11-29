@@ -7,6 +7,7 @@ import { WindowMockup } from '../components/layout/WindowMockup';
 import { del, downloadFile, get, post, put } from '../lib/api';
 import { formatBytes, formatDuration, formatRelative } from '../lib/format';
 import { useApi } from '../lib/hooks';
+import { classifyLogLine, LOG_TONE_CLASS } from '../lib/logClassify';
 import { useNow, usePanel } from '../lib/panel';
 
 interface ManagedProc {
@@ -150,15 +151,17 @@ function LogViewer({ proc, onClose }: { proc: ManagedProc; onClose: () => void }
   useEffect(() => {
     if (paused) return;
     let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       const res = await get<{ lines: string[] }>(`/api/procs/${proc.id}/log?lines=1000`).catch(() => null);
       if (stop) return;
       if (res) setLines(res.lines);
-      setTimeout(() => void tick(), 1500);
+      timer = setTimeout(() => void tick(), 1500);
     };
     void tick();
     return () => {
       stop = true;
+      if (timer) clearTimeout(timer);
     };
   }, [proc.id, paused]);
 
@@ -166,24 +169,11 @@ function LogViewer({ proc, onClose }: { proc: ManagedProc; onClose: () => void }
     if (box.current && stick.current) box.current.scrollTop = box.current.scrollHeight;
   }, [lines]);
 
-  const parseLog = (line: string) => {
-    const m = /^(\S+) \[(out|err|sys)\] (.*)$/.exec(line);
-    if (!m) return { at: null, stream: 'out', text: line, isError: false, isWarn: false, isInfo: false };
-    const [, at, stream, text] = m;
-    const isInfo = /\[\s*(INFO|DEBUG|NOTICE)\s*\]/i.test(text) || /\b(INFO|DEBUG|NOTICE)\b:/i.test(text) || /connected to gateway|logging in/i.test(text);
-    const isWarn = /\[\s*(WARN|WARNING)\s*\]/i.test(text) || /\b(WARN|WARNING)\b:/i.test(text);
-    const isRealError =
-      (stream === 'err' && !isInfo && !isWarn) ||
-      /\[\s*(ERROR|CRITICAL|FATAL)\s*\]/i.test(text) ||
-      /\b(Traceback \(most recent call last\)|SyntaxError|TypeError|ValueError|NameError|Exception|Error:)\b/i.test(text);
-    return { at, stream, text, isError: isRealError, isWarn, isInfo };
-  };
-
   const shown = useMemo(() => {
     const q = filter.toLowerCase();
     return lines
-      .map(parseLog)
-      .filter((item) => (!onlyErr || item.isError) && (!q || item.text.toLowerCase().includes(q)));
+      .map(classifyLogLine)
+      .filter((item) => (!onlyErr || item.level === 'error') && (!q || item.text.toLowerCase().includes(q)));
   }, [lines, filter, onlyErr]);
 
   const clear = async () => {
@@ -235,23 +225,12 @@ function LogViewer({ proc, onClose }: { proc: ManagedProc; onClose: () => void }
             {shown.length === 0 ? (
               <span className="text-slate-500">{lines.length ? 'Không có dòng nào khớp bộ lọc.' : 'Chưa có log.'}</span>
             ) : (
-              shown.map((item, i) => {
-                const color = item.isError
-                  ? 'text-rose-400 font-medium'
-                  : item.isWarn
-                    ? 'text-amber-300'
-                    : item.isInfo
-                      ? 'text-emerald-300/90'
-                      : item.stream === 'sys'
-                        ? 'text-sky-300 font-medium'
-                        : 'text-slate-200';
-                return (
-                  <div key={i} className="flex gap-2 whitespace-pre-wrap break-words">
-                    <span className="shrink-0 text-slate-600">{item.at ? new Date(item.at).toLocaleTimeString('vi-VN') : ''}</span>
-                    <span className={cn('min-w-0', color)}>{item.text}</span>
-                  </div>
-                );
-              })
+              shown.map((item, i) => (
+                <div key={i} className="flex gap-2 whitespace-pre-wrap break-words">
+                  <span className="shrink-0 text-slate-600">{item.at ? new Date(item.at).toLocaleTimeString('vi-VN') : ''}</span>
+                  <span className={cn('min-w-0', LOG_TONE_CLASS[item.level])}>{item.text}</span>
+                </div>
+              ))
             )}
           </div>
         </div>

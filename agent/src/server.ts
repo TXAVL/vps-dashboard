@@ -140,12 +140,14 @@ async function main() {
   // Trang cầu nối lấy link mới sau cập nhật (xem bridge.routes.ts)
   await app.register(bridgeRoutes);
   // MCP server (JSON-RPC qua HTTP) xác thực bằng API token riêng
-  new McpService({ adapter, metrics, docker, sites, logs, clean, backups, audit, version: pkg.version }).register(app);
+  const mcp = new McpService({ adapter, metrics, docker, sites, logs, clean, backups, audit, procs, ai, gateway, tasks, version: pkg.version });
+  mcp.register(app);
 
   // Mọi API còn lại bắt buộc đăng nhập
   await app.register(async (secured) => {
     secured.addHook('preHandler', requireAuth);
     audit.attach(secured);
+    mcp.registerPanelRoutes(secured);
     await systemRoutes(secured, ctx, { clean });
     await fileRoutes(secured, ctx);
     await dockerRoutes(secured, ctx, { docker, apps, databases, stacks, hub });

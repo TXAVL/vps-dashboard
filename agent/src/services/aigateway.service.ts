@@ -39,6 +39,11 @@ export interface GatewaySettings {
   rotationStrategy: 'failover' | 'round-robin';
   /** Combo kiểu 9Router: 1 tên model ảo = chuỗi model thử lần lượt (fallback) hoặc xoay vòng */
   combos: GatewayCombo[];
+  /** Gắn system prompt danh tính TXAZENPANEL BOT vào mỗi request (tắt mặc định để chuẩn coding IDE) */
+  injectIdentity?: boolean;
+  /** Tuỳ chọn định tuyến OpenRouter: sort theo giá / độ trễ / băng thông */
+  openrouterSort?: 'default' | 'price' | 'latency' | 'throughput';
+  openrouterAllowFallbacks?: boolean;
 }
 
 export interface GatewayCombo {
@@ -72,6 +77,7 @@ export interface GatewayLog {
   rotatedFrom?: string | null;
   tier?: 'tier1' | 'tier2' | 'tier3' | 'custom' | 'combo';
   rtkSavedTokens?: number;
+  costUsd?: number | null;
   keyId?: string | null;
   combo?: string | null;
 }
@@ -113,12 +119,13 @@ const BOT_IDENTITY =
 
 type ChatMessage = { role: string; content: unknown };
 
-/** Gộp vào 1 system message: system prompt của người dùng trước, danh tính bắt buộc ở cuối để không bị ghi đè */
-function withIdentity(messages: unknown, extraSystemPrompt?: string): ChatMessage[] {
+/** Gộp vào 1 system message: giữ nguyên prompt người dùng, chỉ chèn danh tính khi bật injectIdentity */
+function withIdentity(messages: unknown, extraSystemPrompt?: string, injectIdentity = false): ChatMessage[] {
   const list = Array.isArray(messages) ? (messages as ChatMessage[]) : [];
+  if (!extraSystemPrompt && !injectIdentity) return list;
   const userSystem = list.filter((m) => m?.role === 'system' || m?.role === 'developer').map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)));
   const rest = list.filter((m) => m?.role !== 'system' && m?.role !== 'developer');
-  const systems = [...(extraSystemPrompt ? [extraSystemPrompt] : []), ...userSystem, BOT_IDENTITY];
+  const systems = [...(extraSystemPrompt ? [extraSystemPrompt] : []), ...userSystem, ...(injectIdentity ? [BOT_IDENTITY] : [])];
   return [{ role: 'system', content: systems.join('\n\n') }, ...rest];
 }
 
@@ -171,6 +178,9 @@ function settings(): GatewaySettings {
     tier3Model: current.tier3Model ?? null,
     rtkEnabled: current.rtkEnabled !== undefined ? Boolean(current.rtkEnabled) : true,
     rotationStrategy: current.rotationStrategy === 'round-robin' ? 'round-robin' : 'failover',
+    injectIdentity: Boolean(current.injectIdentity),
+    openrouterSort: (['price', 'latency', 'throughput'] as const).includes(current.openrouterSort as never) ? current.openrouterSort : 'default',
+    openrouterAllowFallbacks: current.openrouterAllowFallbacks !== undefined ? Boolean(current.openrouterAllowFallbacks) : true,
     ...current,
     combos: Array.isArray(current.combos) ? current.combos : [],
     apiKey: valid ? current.apiKey! : newKey(),
@@ -233,6 +243,14 @@ export class AiGatewayService {
       next.tier3Model = input.tier3Model || null;
     }
     if (input.rtkEnabled !== undefined) next.rtkEnabled = Boolean(input.rtkEnabled);
+    if (input.injectIdentity !== undefined) next.injectIdentity = Boolean(input.injectIdentity);
+    if (input.openrouterSort !== undefined) {
+      next.openrouterSort =
+        input.openrouterSort === 'price' || input.openrouterSort === 'latency' || input.openrouterSort === 'throughput'
+          ? input.openrouterSort
+          : 'default';
+    }
+    if (input.openrouterAllowFallbacks !== undefined) next.openrouterAllowFallbacks = Boolean(input.openrouterAllowFallbacks);
     if (input.rotationStrategy !== undefined) {
       next.rotationStrategy = input.rotationStrategy === 'round-robin' ? 'round-robin' : 'failover';
     }
@@ -280,10 +298,8 @@ export class AiGatewayService {
     const rawDefault = (input.defaultModel || input.model || input.primaryModel) as string | undefined;
     if (typeof rawDefault === 'string' && rawDefault.trim()) {
       let m = rawDefault.trim();
-      if (m.includes('gemini-2.0-flash')) m = m.replace('gemini-2.0-flash', 'gemini-3.5-flash-lite');
-      if (m === 'gemini' || m === '3.5-flash-lite') m = 'gemini/gemini-3.5-flash-lite';
       if (!m.includes('/')) {
-        if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('chatgpt')) m = `openai/${m}`;
+        if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4') || m.startsWith('chatgpt')) m = `openai/${m}`;
         else if (m.startsWith('claude-')) m = `anthropic/${m}`;
         else if (m.startsWith('gemini-')) m = `gemini/${m}`;
         else if (m.startsWith('deepseek-')) m = `deepseek/${m}`;
@@ -614,7 +630,7 @@ export class AiGatewayService {
   }
 
   /** Danh sách model gộp từ mọi nhà cung cấp đã kết nối + Sub-Agents (định dạng OpenAI /v1/models) */
-  async allModels(): Promise<{ id: string; name: string; provider: string; contextLength: number | null; pricing: { prompt: number; completion: number } | null; description?: string }[]> {
+  async allModels(): Promise<{ id: string; name: string; provider: string; contextLength: number | null; pricing: { prompt: number; completion: number } | null; description?: string; isFree?: boolean }[]> {
     const connected = this.ai.list().filter((p) => p.configured);
     const lists = await Promise.all(
       connected.map(async (p) => (await this.ai.models(p.id).catch(() => [])).map((m) => ({ ...m, id: `${p.id}/${m.id}`, provider: p.id }))),
@@ -630,6 +646,7 @@ export class AiGatewayService {
       contextLength: null,
       pricing: null,
       description: a.description || `Sub-Agent: ${a.name} (chạy qua ${a.targetModel})`,
+      isFree: false,
     }));
 
     return [...agentModels, ...models];
@@ -638,16 +655,9 @@ export class AiGatewayService {
   /** Lấy model mặc định đang cấu hình trong hệ thống */
   getDefaultModel(): string | null {
     const s = settings();
-    if (s.defaultModel) {
-      return s.defaultModel.includes('gemini-2.0-flash')
-        ? s.defaultModel.replace('gemini-2.0-flash', 'gemini-3.5-flash-lite')
-        : s.defaultModel;
-    }
+    if (s.defaultModel) return s.defaultModel;
     for (const p of this.ai.list()) {
-      if (p.configured && p.defaultModel) {
-        const m = p.defaultModel.includes('gemini-2.0-flash') ? 'gemini-3.5-flash-lite' : p.defaultModel;
-        return `${p.id}/${m}`;
-      }
+      if (p.configured && p.defaultModel) return `${p.id}/${p.defaultModel}`;
     }
     return null;
   }
@@ -655,14 +665,7 @@ export class AiGatewayService {
   /** Model sẽ dùng: model trong request > model mặc định của gateway > model mặc định của nhà cung cấp đầu tiên */
   private resolveModel(requested: unknown): string {
     if (typeof requested === 'string' && requested && requested !== 'auto') {
-      let reqStr = requested;
-      // Tự động chuyển đổi sang model chuẩn mới nhất Gemini 3.5 Flash Lite
-      if (reqStr.includes('gemini-2.0-flash')) {
-        reqStr = reqStr.replace('gemini-2.0-flash', 'gemini-3.5-flash-lite');
-      }
-      if (reqStr === 'gemini' || reqStr === '3.5-flash-lite' || reqStr === 'gemini/3.5-flash-lite') {
-        reqStr = 'gemini/gemini-3.5-flash-lite';
-      }
+      const reqStr = requested.trim();
       // Cho phép gọi tắt "anthropic" -> model mặc định của Anthropic
       if (PROVIDER_IDS.includes(reqStr)) {
         const cred = this.ai.credentials(reqStr);
@@ -719,17 +722,28 @@ export class AiGatewayService {
   usage(hours: number) {
     const since = Date.now() - Math.min(720, Math.max(1, hours)) * 3_600_000;
     const rows = this.logs().filter((l) => new Date(l.at).getTime() >= since);
-    const byModel = new Map<string, { model: string; requests: number; errors: number; prompt_tokens: number; completion_tokens: number; avg_ms: number }>();
+    const byModel = new Map<string, { model: string; requests: number; errors: number; prompt_tokens: number; completion_tokens: number; rtk_saved_tokens: number; cost_usd: number; avg_ms: number }>();
     for (const l of rows) {
-      const m = byModel.get(l.model) ?? { model: l.model, requests: 0, errors: 0, prompt_tokens: 0, completion_tokens: 0, avg_ms: 0 };
+      const m = byModel.get(l.model) ?? { model: l.model, requests: 0, errors: 0, prompt_tokens: 0, completion_tokens: 0, rtk_saved_tokens: 0, cost_usd: 0, avg_ms: 0 };
       m.avg_ms = (m.avg_ms * m.requests + l.ms) / (m.requests + 1);
       m.requests += 1;
       if (l.status < 200 || l.status >= 300) m.errors += 1;
       m.prompt_tokens += l.promptTokens ?? 0;
       m.completion_tokens += l.completionTokens ?? 0;
+      m.rtk_saved_tokens += l.rtkSavedTokens ?? 0;
+      m.cost_usd += l.costUsd ?? 0;
       byModel.set(l.model, m);
     }
-    return { hours, total_requests: rows.length, data: [...byModel.values()].sort((a, b) => b.requests - a.requests) };
+    const data = [...byModel.values()].sort((a, b) => b.requests - a.requests);
+    return {
+      hours,
+      total_requests: rows.length,
+      total_prompt_tokens: data.reduce((n, r) => n + r.prompt_tokens, 0),
+      total_completion_tokens: data.reduce((n, r) => n + r.completion_tokens, 0),
+      total_rtk_saved_tokens: data.reduce((n, r) => n + r.rtk_saved_tokens, 0),
+      total_cost_usd: +data.reduce((n, r) => n + r.cost_usd, 0).toFixed(6),
+      data,
+    };
   }
 
   async modelInfo(id: string) {
@@ -874,7 +888,7 @@ export class AiGatewayService {
 
     // 9Router RTK Token Saver (Request Token Compressor)
     let rtkSavedTokens = 0;
-    let finalMessages = withIdentity(body.messages, extraSystemPrompt);
+    let finalMessages = withIdentity(body.messages, extraSystemPrompt, Boolean(s.injectIdentity));
     if (s.rtkEnabled) {
       const rtk = compressWithRtk(finalMessages);
       finalMessages = rtk.messages;
@@ -895,7 +909,7 @@ export class AiGatewayService {
 
     for (const [candidateIndex, full] of candidates.entries()) {
       const { provider, model } = parseModel(full);
-      const accounts = this.ai.getActiveAccounts(provider);
+      const accounts = this.ai.getActiveAccounts(provider, s.rotationStrategy);
 
       if (accounts.length === 0) {
         lastError = badRequest(`Chưa kết nối API key cho nhà cung cấp ${provider}`);
@@ -937,14 +951,23 @@ export class AiGatewayService {
           source,
           promptTokens: null,
           completionTokens: null,
+          rtkSavedTokens,
+          costUsd: null,
           error: null,
           fallbackFrom: candidateIndex > 0 ? primary : null,
           rotatedFrom: rotatedNote,
           tier: currentTier,
-          rtkSavedTokens,
           keyId: caller?.keyId ?? null,
           combo: combo?.name ?? null,
         };
+
+        const upstreamBody: Record<string, unknown> = { ...body, model };
+        if (stream && upstreamBody.stream_options === undefined && ['openai', 'openrouter', 'deepseek', 'groq', '9router'].includes(provider)) {
+          upstreamBody.stream_options = { include_usage: true };
+        }
+        if (provider === 'openrouter' && !upstreamBody.provider && s.openrouterSort && s.openrouterSort !== 'default') {
+          upstreamBody.provider = { sort: s.openrouterSort, allow_fallbacks: s.openrouterAllowFallbacks !== false };
+        }
 
         let res: Response;
         try {
@@ -954,16 +977,16 @@ export class AiGatewayService {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${key}`,
               ...(provider === 'gemini' ? { 'x-goog-api-key': key } : {}),
+              ...(provider === 'anthropic' ? { 'anthropic-version': '2023-06-01' } : {}),
               'HTTP-Referer': 'https://github.com/TXAVL/vps-dashboard',
               'X-Title': 'ZenPanel AI Gateway',
             },
-            body: JSON.stringify({ ...body, model }),
+            body: JSON.stringify(upstreamBody),
             signal: AbortSignal.timeout(300_000),
           });
         } catch (err) {
           lastError = new HttpError(502, `Không kết nối được ${provider} (${account.name}): ${(err as Error).message}`);
           this.record({ ...base, status: 502, ms: Date.now() - started, error: lastError.message });
-          // Thử account tiếp theo trong pool nếu còn
           if (accIdx < accounts.length - 1) {
             rotatedNote = `${account.name} mất kết nối, xoay sang account tiếp theo`;
             continue;
@@ -977,12 +1000,10 @@ export class AiGatewayService {
         if (!res.ok) {
           const text = await res.text().catch(() => '');
           const cleanMsg = cleanErrorMessage(text, res.status, provider);
-          // Trong logs lưu đầy đủ mã lỗi, thông điệp tiếng Việt sạch kèm chuỗi phản hồi gốc
           const detailedError = `[HTTP ${res.status}] ${cleanMsg} (Phản hồi gốc: ${text.slice(0, 400)})`;
 
           lastError = new HttpError(res.status, `${provider} [${account.name}]: ${cleanMsg}`);
 
-          // Cập nhật trạng thái tài khoản vào hệ thống
           if (isRateLimit) {
             this.ai.markAccountRateLimited(provider, account.id, 60_000, cleanMsg);
           } else {
@@ -992,7 +1013,6 @@ export class AiGatewayService {
           this.record({ ...base, status: res.status, ms: Date.now() - started, error: detailedError });
 
           if (retryable && accIdx < accounts.length - 1) {
-            // Còn account khác trong pool: tự động xoay vòng sang account kế tiếp!
             rotatedNote = `${account.name} (${account.masked}) bị ${isRateLimit ? '429 Rate Limit' : 'lỗi server'}, tự đổi sang account tiếp theo`;
             continue;
           }
@@ -1003,26 +1023,82 @@ export class AiGatewayService {
         this.ai.markAccountSuccess(provider, account.id);
         providerSucceeded = true;
         if (stream) {
-          this.record({ ...base, status: res.status, ms: Date.now() - started });
-          return res;
+          return this.tapStreamUsage(res, base, started, provider, model);
         }
 
-        // Không stream: đọc usage thống kê token
+        // Không stream: đọc usage thống kê token & chi phí
         const json = (await res.json()) as { usage?: { prompt_tokens?: number; completion_tokens?: number } };
+        const promptTokens = json.usage?.prompt_tokens ?? null;
+        const completionTokens = json.usage?.completion_tokens ?? null;
         this.record({
           ...base,
           status: res.status,
           ms: Date.now() - started,
-          promptTokens: json.usage?.prompt_tokens ?? null,
-          completionTokens: json.usage?.completion_tokens ?? null,
+          promptTokens,
+          completionTokens,
+          costUsd: this.ai.estimateCostUsd(provider, model, promptTokens, completionTokens),
         });
         return new Response(JSON.stringify(json), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
 
-      // Nếu đã có response thành công thì đã return ở trên. Nếu không thành công và còn model fallback, vòng lặp candidate tiếp tục.
       if (providerSucceeded) break;
     }
 
     throw lastError ?? new HttpError(502, 'Tất cả tài khoản và model dự phòng đều không phản hồi');
+  }
+
+  /** Theo dõi SSE stream để ghi chính xác token & chi phí mà không làm chậm phản hồi */
+  private tapStreamUsage(res: Response, base: GatewayLog, started: number, provider: AiProviderId, model: string): Response {
+    if (!res.body) {
+      this.record({ ...base, status: res.status, ms: Date.now() - started });
+      return res;
+    }
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let promptTokens: number | null = null;
+    let completionTokens: number | null = null;
+    let recorded = false;
+    const flushRecord = () => {
+      if (recorded) return;
+      recorded = true;
+      this.record({
+        ...base,
+        status: res.status,
+        ms: Date.now() - started,
+        promptTokens,
+        completionTokens,
+        costUsd: this.ai.estimateCostUsd(provider, model, promptTokens, completionTokens),
+      });
+    };
+
+    const transform = new TransformStream<Uint8Array, Uint8Array>({
+      transform: (chunk, controller) => {
+        controller.enqueue(chunk);
+        buffer += decoder.decode(chunk, { stream: true });
+        let idx: number;
+        while ((idx = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 1);
+          if (!line.startsWith('data:')) continue;
+          const raw = line.slice(5).trim();
+          if (!raw || raw === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(raw) as { usage?: { prompt_tokens?: number; completion_tokens?: number } };
+            if (parsed.usage) {
+              if (typeof parsed.usage.prompt_tokens === 'number') promptTokens = parsed.usage.prompt_tokens;
+              if (typeof parsed.usage.completion_tokens === 'number') completionTokens = parsed.usage.completion_tokens;
+            }
+          } catch {
+            // bỏ qua dòng chưa hoàn chỉnh
+          }
+        }
+      },
+      flush: () => flushRecord(),
+    });
+
+    return new Response(res.body.pipeThrough(transform), {
+      status: res.status,
+      headers: res.headers,
+    });
   }
 }

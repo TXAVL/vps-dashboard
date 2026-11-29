@@ -5,7 +5,7 @@ import { useFeedback } from '../components/feedback';
 import { Badge, Button, Card, CopyButton, EmptyState, ErrorBox, Field, IconButton, Modal, PageHeader, Select, Spinner, cn, td, th, tr } from '../components/ui';
 import { del, post } from '../lib/api';
 import { formatDate, formatRelative } from '../lib/format';
-import { McpClients, McpLogs } from './McpClients';
+import { McpClients, McpInspector, McpLogs } from './McpClients';
 import { useApi } from '../lib/hooks';
 
 interface Token { id: string; name: string; hint: string; scope: 'read' | 'full'; createdAt: string; expiresAt: string | null; lastUsedAt: string | null; lastIp: string | null; uses: number }
@@ -149,11 +149,11 @@ export default function ApiAccess() {
             <div className="space-y-3 text-xs">
               <div>
                 <div className="mb-1 flex items-center gap-2 font-bold text-emerald-300"><Badge tone="green">Chỉ đọc</Badge> mọi token</div>
-                <p className="leading-relaxed text-slate-400">Tổng quan hệ thống · dịch vụ · tiến trình · Docker container · website · tường lửa & cổng · đọc nhật ký (journal, Event Log, nginx, ZenPanel).</p>
+                <p className="leading-relaxed text-slate-400">Tổng quan hệ thống · dịch vụ · tiến trình · ứng dụng nền (bot/worker) & log bot · Docker container & logs · website · tường lửa & cổng · cron tasks · AI Gateway (9Router/OpenRouter credits, danh sách model, logs) · đọc nhật ký.</p>
               </div>
               <div>
                 <div className="mb-1 flex items-center gap-2 font-bold text-amber-300"><Badge tone="amber">Thay đổi</Badge> chỉ token "Đầy đủ"</div>
-                <p className="leading-relaxed text-slate-400">Khởi động / dừng / khởi động lại dịch vụ và container · tối ưu RAM · sao lưu website. Mọi thao tác đều ghi vào <b>Nhật ký thao tác</b> kèm tên token.</p>
+                <p className="leading-relaxed text-slate-400">Start / stop / restart dịch vụ, ứng dụng nền (bot), container · chạy cron task · đổi định tuyến AI Gateway · tối ưu RAM · sao lưu website. Mọi thao tác đều ghi vào <b>Nhật ký thao tác</b> kèm tên token.</p>
               </div>
               <div className="rounded-xl border border-slate-700/50 bg-ink-950/40 p-3 text-slate-400">
                 <div className="mb-1 flex items-center gap-1.5 font-bold text-slate-200"><AlertTriangle className="size-3.5 text-slate-400" /> Giới hạn an toàn</div>
@@ -163,6 +163,8 @@ export default function ApiAccess() {
             </div>
           </Card>
         </div>
+
+        <McpInspector />
 
         <McpLogs />
       </div>

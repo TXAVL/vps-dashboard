@@ -43,6 +43,7 @@ import {
 import { Highlight } from '../components/Highlight';
 import { del, get, post } from '../lib/api';
 import { useApi } from '../lib/hooks';
+import { logLineClass } from '../lib/logClassify';
 import { usePanel } from '../lib/panel';
 import type { DockerContainer, DockerImage, DockerInfo, Job } from '../lib/types';
 import { useJobs } from '../components/jobs';
@@ -663,9 +664,13 @@ export default function Docker() {
           <Spinner />
         ) : (
           <div className="relative">
-            <pre className="mono max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-xl bg-[#0a0e17] p-4 text-xs leading-relaxed text-slate-300">
-              {logs?.content}
-            </pre>
+            <div className="mono max-h-[65vh] overflow-auto rounded-xl bg-[#0a0e17] p-4 text-xs leading-relaxed">
+              {(logs?.content ?? '').split('\n').map((line, i) => (
+                <div key={i} className={cn('whitespace-pre-wrap break-words', logLineClass(line))}>
+                  {line}
+                </div>
+              ))}
+            </div>
             <div className="mt-2 flex items-center justify-between px-1 text-[11px] text-slate-500">
               <span>{logs?.content.split('\n').length} dòng log</span>
               <span>Tự động cập nhật mỗi khi mở lại</span>

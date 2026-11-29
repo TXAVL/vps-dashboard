@@ -22,7 +22,7 @@ export interface AiKey {
 }
 
 export interface ComposeContext {
-  ai: Partial<Record<'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'nvidia', AiKey>>;
+  ai: Partial<Record<'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'nvidia' | 'deepseek' | 'groq' | '9router' | 'custom', AiKey>>;
 }
 
 export interface AppDefinition {
