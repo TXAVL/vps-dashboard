@@ -4,6 +4,11 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readJson, writeJson } from '../core/store.js';
 import { badRequest, HttpError } from '../core/validate.js';
 import { AI_PROVIDERS, cleanErrorMessage, type AiProviderId, type AiService } from './ai.service.js';
+import {
+  anthropicStreamToOpenAi,
+  anthropicToOpenAiResponse,
+  openAiToAnthropicPayload,
+} from './aigateway.compat.js';
 
 const SETTINGS_FILE = 'ai-gateway.json';
 const LOG_FILE = 'ai-requests.json';
@@ -662,21 +667,169 @@ export class AiGatewayService {
     return null;
   }
 
-  /** Model sẽ dùng: model trong request > model mặc định của gateway > model mặc định của nhà cung cấp đầu tiên */
-  private resolveModel(requested: unknown): string {
-    if (typeof requested === 'string' && requested && requested !== 'auto') {
-      const reqStr = requested.trim();
-      // Cho phép gọi tắt "anthropic" -> model mặc định của Anthropic
-      if (PROVIDER_IDS.includes(reqStr)) {
-        const cred = this.ai.credentials(reqStr);
-        if (!cred?.defaultModel) throw badRequest(`Chưa chọn model mặc định cho ${reqStr}`);
-        return `${reqStr}/${cred.defaultModel}`;
-      }
-      return reqStr;
+  /** Lấy model khả dụng đầu tiên từ danh sách nhà cung cấp đã cấu hình */
+  getFirstConfiguredModel(): string | null {
+    for (const p of this.ai.list()) {
+      if (p.configured && p.defaultModel) return `${p.id}/${p.defaultModel}`;
     }
-    const def = this.getDefaultModel();
-    if (def) return def;
-    throw badRequest('Chưa có model mặc định. Chọn model mặc định trong trang AI Gateway.');
+    const first = this.ai.list().find((p) => p.configured);
+    if (first) {
+      if (first.id === 'anthropic') return 'anthropic/claude-3-7-sonnet-20250219';
+      if (first.id === 'openai') return 'openai/gpt-4o';
+      if (first.id === 'deepseek') return 'deepseek/deepseek-chat';
+      if (first.id === 'gemini') return 'gemini/gemini-2.5-flash';
+      if (first.id === 'openrouter') return 'openrouter/auto';
+      return `${first.id}/default`;
+    }
+    return null;
+  }
+
+  /**
+   * Universal Model Resolver cho AI Agents (Claude Code, Cursor, Codex, Cline, Roo Code, Continue, Antigravity):
+   * Tự động ánh xạ model alias, bare model names (claude-3-7-sonnet-20250219, gpt-4o, deepseek-chat, gemini-2.5-flash),
+   * định tuyến 3 Tầng (auto/tier1/tier2/tier3) và fallback an toàn khi upstream model chưa có tiền tố.
+   */
+  resolveModel(requested: unknown): { full: string; resolvedModel: string; note?: string } {
+    const s = settings();
+    const req = typeof requested === 'string' ? requested.trim() : '';
+
+    // 1. Alias ảo: auto, tier1, tier2, tier3, default, zenpanel, hoặc không truyền model
+    if (!req || req === 'auto' || req === 'default' || req === 'zenpanel' || req === 'tier1') {
+      const target = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
+      if (!target) throw badRequest('Chưa cấu hình model nào trên ZenPanel AI Gateway. Vui lòng vào trang AI Gateway và kết nối ít nhất 1 nhà cung cấp (OpenRouter, DeepSeek, OpenAI, Anthropic, Gemini...).');
+      return { full: target, resolvedModel: target, note: req === 'tier1' ? 'Tier 1 (Primary)' : 'Smart 3-Tier Auto' };
+    }
+    if (req === 'tier2') {
+      const target = s.tier2Model || s.fallbacks[0] || s.defaultModel || this.getFirstConfiguredModel();
+      if (!target) throw badRequest('Chưa cấu hình model cho Tier 2. Vui lòng gán model Tier 2 trong trang AI Gateway.');
+      return { full: target, resolvedModel: target, note: 'Tier 2 (Fast/Low-Cost)' };
+    }
+    if (req === 'tier3') {
+      const target = s.tier3Model || s.fallbacks[1] || s.fallbacks[0] || this.getFirstConfiguredModel();
+      if (!target) throw badRequest('Chưa cấu hình model cho Tier 3. Vui lòng gán model Tier 3 (:free) trong trang AI Gateway.');
+      return { full: target, resolvedModel: target, note: 'Tier 3 (Free Safety Net)' };
+    }
+
+    // 2. Sub-Agent
+    const matchedSub = this.findSubAgent(req);
+    if (matchedSub) {
+      const subTarget = this.resolveModel(matchedSub.targetModel);
+      return { full: subTarget.full, resolvedModel: `agent/${matchedSub.id} -> ${subTarget.resolvedModel}`, note: `Sub-Agent: ${matchedSub.name}` };
+    }
+
+    // 3. Tên nhà cung cấp trần (vd "anthropic" -> "anthropic/<defaultModel>")
+    if (PROVIDER_IDS.includes(req)) {
+      const cred = this.ai.credentials(req);
+      if (cred?.defaultModel) return { full: `${req}/${cred.defaultModel}`, resolvedModel: `${req}/${cred.defaultModel}` };
+    }
+
+    // 4. Có dạng <provider>/<model>
+    const slash = req.indexOf('/');
+    if (slash > 0) {
+      const prefix = req.slice(0, slash);
+      if (PROVIDER_IDS.includes(prefix)) {
+        return { full: req, resolvedModel: req };
+      }
+      // Định dạng OpenRouter org/model (vd "anthropic/claude-3.7-sonnet" hoặc "meta-llama/llama-3.3-70b-instruct")
+      if (this.ai.isConfigured('openrouter')) {
+        return { full: `openrouter/${req}`, resolvedModel: `openrouter/${req}`, note: `Routed to OpenRouter: ${req}` };
+      }
+      if (this.ai.isConfigured('9router')) {
+        return { full: `9router/${req}`, resolvedModel: `9router/${req}`, note: `Routed to 9Router: ${req}` };
+      }
+    }
+
+    // 5. Bare model names từ các AI Agent (Claude Code, OpenAI Codex, Cursor, Cline, Roo Code...)
+    const lower = req.toLowerCase();
+
+    // A. Claude Models (Claude Code CLI / Desktop gửi claude-3-7-sonnet-20250219, claude-3-5-sonnet-20241022, claude-3-5-haiku-20241022...)
+    if (lower.startsWith('claude')) {
+      if (this.ai.isConfigured('anthropic')) {
+        return { full: `anthropic/${req}`, resolvedModel: `anthropic/${req}` };
+      }
+      if (this.ai.isConfigured('openrouter')) {
+        const orModel = lower.includes('3-7') || lower.includes('3.7')
+          ? 'openrouter/anthropic/claude-3.7-sonnet'
+          : lower.includes('haiku')
+          ? 'openrouter/anthropic/claude-3.5-haiku'
+          : 'openrouter/anthropic/claude-3.5-sonnet';
+        return { full: orModel, resolvedModel: orModel, note: `Mapped Claude to OpenRouter: ${orModel}` };
+      }
+      if (this.ai.isConfigured('9router')) {
+        return { full: `9router/${req}`, resolvedModel: `9router/${req}` };
+      }
+      // Nếu user chưa kết nối Claude nhưng có model khác (vd DeepSeek/Gemini/OpenAI), tự động route sang model tốt nhất!
+      const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
+      if (fallbackTarget) {
+        return { full: fallbackTarget, resolvedModel: fallbackTarget, note: `Auto-routed "${req}" to default ${fallbackTarget}` };
+      }
+    }
+
+    // B. OpenAI Models (gpt-4o, gpt-4o-mini, o1, o3-mini, o4-mini, chatgpt-4o-latest...)
+    if (/^(gpt|o\d|chatgpt)/i.test(lower)) {
+      if (this.ai.isConfigured('openai')) {
+        return { full: `openai/${req}`, resolvedModel: `openai/${req}` };
+      }
+      if (this.ai.isConfigured('openrouter')) {
+        return { full: `openrouter/openai/${req}`, resolvedModel: `openrouter/openai/${req}` };
+      }
+      if (this.ai.isConfigured('9router')) {
+        return { full: `9router/${req}`, resolvedModel: `9router/${req}` };
+      }
+      const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
+      if (fallbackTarget) {
+        return { full: fallbackTarget, resolvedModel: fallbackTarget, note: `Auto-routed "${req}" to default ${fallbackTarget}` };
+      }
+    }
+
+    // C. DeepSeek Models (deepseek-chat, deepseek-reasoner...)
+    if (lower.startsWith('deepseek')) {
+      if (this.ai.isConfigured('deepseek')) {
+        return { full: `deepseek/${req}`, resolvedModel: `deepseek/${req}` };
+      }
+      if (this.ai.isConfigured('openrouter')) {
+        const orModel = lower.includes('reasoner') || lower.includes('r1')
+          ? 'openrouter/deepseek/deepseek-r1'
+          : 'openrouter/deepseek/deepseek-chat';
+        return { full: orModel, resolvedModel: orModel };
+      }
+      const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
+      if (fallbackTarget) {
+        return { full: fallbackTarget, resolvedModel: fallbackTarget };
+      }
+    }
+
+    // D. Gemini Models (gemini-2.5-flash, gemini-2.5-pro, gemini-2.0-flash...)
+    if (lower.startsWith('gemini')) {
+      if (this.ai.isConfigured('gemini')) {
+        return { full: `gemini/${req}`, resolvedModel: `gemini/${req}` };
+      }
+      if (this.ai.isConfigured('openrouter')) {
+        return { full: `openrouter/google/${req}`, resolvedModel: `openrouter/google/${req}` };
+      }
+      const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
+      if (fallbackTarget) {
+        return { full: fallbackTarget, resolvedModel: fallbackTarget };
+      }
+    }
+
+    // E. Groq / Llama / Mixtral Models
+    if (lower.startsWith('llama') || lower.startsWith('mixtral') || lower.startsWith('gemma')) {
+      if (this.ai.isConfigured('groq')) {
+        return { full: `groq/${req}`, resolvedModel: `groq/${req}` };
+      }
+      if (this.ai.isConfigured('openrouter')) {
+        return { full: `openrouter/meta-llama/${req}`, resolvedModel: `openrouter/meta-llama/${req}` };
+      }
+    }
+
+    // F. Fallback an toàn tới model mặc định của hệ thống thay vì crash lỗi 400
+    const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
+    if (fallbackTarget) {
+      return { full: fallbackTarget, resolvedModel: fallbackTarget, note: `Model "${req}" được tự động chuyển hướng về "${fallbackTarget}"` };
+    }
+
+    throw badRequest(`Không tìm thấy model "${req}" và chưa có model mặc định trên gateway. Danh sách nhà cung cấp khả dụng: ${PROVIDER_IDS.join(', ')}`);
   }
 
   /** Thông tin key (giống GET /api/v1/key của OpenRouter) */
@@ -853,22 +1006,13 @@ export class AiGatewayService {
       body.model = matchedSub.targetModel;
     }
 
-    // 9Router Model Alias Resolution (tier1, tier2, tier3, auto)
+    // 9Router Model Alias Resolution (tier1, tier2, tier3, auto, combos, bare models)
     let requested = body.model;
     let currentTier: 'tier1' | 'tier2' | 'tier3' | 'custom' | 'combo' = 'custom';
-    if (requested === 'tier1') {
-      requested = s.tier1Model || this.getDefaultModel();
-      currentTier = 'tier1';
-    } else if (requested === 'tier2') {
-      requested = s.tier2Model || s.fallbacks[0] || this.getDefaultModel();
-      currentTier = 'tier2';
-    } else if (requested === 'tier3') {
-      requested = s.tier3Model || s.fallbacks[1] || s.fallbacks[0] || this.getDefaultModel();
-      currentTier = 'tier3';
-    } else if (requested === 'auto' || !requested) {
-      requested = s.tier1Model || this.getDefaultModel();
-      currentTier = 'tier1';
-    }
+    if (requested === 'tier1') currentTier = 'tier1';
+    else if (requested === 'tier2') currentTier = 'tier2';
+    else if (requested === 'tier3') currentTier = 'tier3';
+    else if (requested === 'auto' || !requested) currentTier = 'tier1';
 
     // Combo kiểu 9Router: "coding" -> [anthropic/x, openrouter/y, gemini/z]
     const combo = typeof requested === 'string' ? s.combos.find((c) => c.name === requested) : undefined;
@@ -884,7 +1028,8 @@ export class AiGatewayService {
       currentTier = 'combo';
     }
 
-    const primary = this.resolveModel(requested);
+    const resolved = this.resolveModel(requested);
+    const primary = resolved.full;
 
     // 9Router RTK Token Saver (Request Token Compressor)
     let rtkSavedTokens = 0;
@@ -916,7 +1061,7 @@ export class AiGatewayService {
         this.record({
           at: new Date().toISOString(),
           model: full,
-          resolvedModel: full,
+          resolvedModel: resolved.resolvedModel,
           provider,
           subAgent: subAgentName,
           status: 400,
@@ -941,7 +1086,7 @@ export class AiGatewayService {
         const base: GatewayLog = {
           at: new Date().toISOString(),
           model: full,
-          resolvedModel: full,
+          resolvedModel: resolved.resolvedModel,
           provider,
           accountName: `${account.name} (${account.masked})`,
           subAgent: subAgentName,
@@ -971,19 +1116,32 @@ export class AiGatewayService {
 
         let res: Response;
         try {
-          res = await fetch(`${baseUrl}/chat/completions`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${key}`,
-              ...(provider === 'gemini' ? { 'x-goog-api-key': key } : {}),
-              ...(provider === 'anthropic' ? { 'anthropic-version': '2023-06-01' } : {}),
-              'HTTP-Referer': 'https://github.com/TXAVL/vps-dashboard',
-              'X-Title': 'ZenPanel AI Gateway',
-            },
-            body: JSON.stringify(upstreamBody),
-            signal: AbortSignal.timeout(300_000),
-          });
+          if (provider === 'anthropic') {
+            const anthropicBody = openAiToAnthropicPayload(upstreamBody, model);
+            res = await fetch(`${baseUrl}/messages`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': key,
+                'anthropic-version': '2023-06-01',
+              },
+              body: JSON.stringify(anthropicBody),
+              signal: AbortSignal.timeout(300_000),
+            });
+          } else {
+            res = await fetch(`${baseUrl}/chat/completions`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${key}`,
+                ...(provider === 'gemini' ? { 'x-goog-api-key': key } : {}),
+                'HTTP-Referer': 'https://github.com/TXAVL/vps-dashboard',
+                'X-Title': 'ZenPanel AI Gateway',
+              },
+              body: JSON.stringify(upstreamBody),
+              signal: AbortSignal.timeout(300_000),
+            });
+          }
         } catch (err) {
           lastError = new HttpError(502, `Không kết nối được ${provider} (${account.name}): ${(err as Error).message}`);
           this.record({ ...base, status: 502, ms: Date.now() - started, error: lastError.message });
@@ -1023,10 +1181,29 @@ export class AiGatewayService {
         this.ai.markAccountSuccess(provider, account.id);
         providerSucceeded = true;
         if (stream) {
+          if (provider === 'anthropic') {
+            return this.tapStreamUsage(anthropicStreamToOpenAi(res, model), base, started, provider, model);
+          }
           return this.tapStreamUsage(res, base, started, provider, model);
         }
 
         // Không stream: đọc usage thống kê token & chi phí
+        if (provider === 'anthropic') {
+          const anthropicJson = (await res.json()) as Record<string, unknown>;
+          const openAiJson = anthropicToOpenAiResponse(anthropicJson, model);
+          const promptTokens = (openAiJson.usage as { prompt_tokens?: number } | undefined)?.prompt_tokens ?? null;
+          const completionTokens = (openAiJson.usage as { completion_tokens?: number } | undefined)?.completion_tokens ?? null;
+          this.record({
+            ...base,
+            status: res.status,
+            ms: Date.now() - started,
+            promptTokens,
+            completionTokens,
+            costUsd: this.ai.estimateCostUsd(provider, model, promptTokens, completionTokens),
+          });
+          return new Response(JSON.stringify(openAiJson), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+
         const json = (await res.json()) as { usage?: { prompt_tokens?: number; completion_tokens?: number } };
         const promptTokens = json.usage?.prompt_tokens ?? null;
         const completionTokens = json.usage?.completion_tokens ?? null;

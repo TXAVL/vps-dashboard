@@ -1,7 +1,7 @@
 // ZenPanel - API AI: quản lý gateway trong panel + endpoint chuẩn OpenAI công khai /ai/v1 (xác thực bằng API key gateway)
 import { Readable } from 'node:stream';
 import type { ReadableStream } from 'node:stream/web';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { HttpError } from '../core/validate.js';
 import type { AiService } from '../services/ai.service.js';
 import type { AiGatewayService, GatewayCaller, GatewayLog } from '../services/aigateway.service.js';
@@ -128,7 +128,7 @@ export async function aiPanelRoutes(app: FastifyInstance, deps: { ai: AiService;
   app.post('/api/ai/chat', async (req, reply) => pipe(reply, await gateway.chat((req.body ?? {}) as Record<string, unknown>, 'playground')));
 }
 
-/** Prefix chính của AI Gateway; hỗ trợ đầy đủ /zen/v1, /ai/v1 và chuẩn OpenAI quốc tế /v1 */
+/** Prefix chính của AI Gateway; hỗ trợ đầy đủ /zen/v1, /ai/v1, /v1 và /zen */
 export const GATEWAY_PREFIXES = ['/zen/v1', '/ai/v1', '/v1'];
 
 function getGatewayGuide(gateway: AiGatewayService) {
@@ -394,9 +394,34 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
     return payload;
   });
 
-  // Lỗi theo định dạng chuẩn OpenAI để Postman / SDK / n8n / Open WebUI hiển thị chi tiết và chính xác
-  app.setErrorHandler((err: Error, _req, reply) => {
+  // Lỗi theo định dạng chuẩn OpenAI hoặc Anthropic tuỳ client gọi
+  app.setErrorHandler((err: Error, req, reply) => {
     const status = (err as { statusCode?: number }).statusCode ?? 500;
+    const isAnthropic = req.url.includes('/messages') || Boolean(req.headers['anthropic-version']) || (Boolean(req.headers['x-api-key']) && !req.headers.authorization);
+
+    if (isAnthropic) {
+      let antType = 'api_error';
+      if (status === 401) antType = 'authentication_error';
+      else if (status === 403) antType = 'permission_error';
+      else if (status === 404) antType = 'not_found_error';
+      else if (status === 429) antType = 'rate_limit_error';
+      else if (status === 400) antType = 'invalid_request_error';
+
+      return reply
+        .code(status)
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .header('Access-Control-Allow-Origin', '*')
+        .header('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS')
+        .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-api-key, *')
+        .send({
+          type: 'error',
+          error: {
+            type: antType,
+            message: err.message || 'Lỗi xử lý yêu cầu Anthropic API.',
+          },
+        });
+    }
+
     let errorType = 'zenpanel_gateway_error';
     if (status === 401) errorType = 'authentication_error';
     else if (status === 400) errorType = 'invalid_request_error';
@@ -458,7 +483,7 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
     const callerOf = (req: unknown) => (req as { zpCaller?: GatewayCaller }).zpCaller;
 
     // API chuẩn Anthropic Messages: Claude Code đặt ANTHROPIC_BASE_URL=https://<host>/zen là dùng được mọi model
-    secured.post('/messages', async (req, reply) => {
+    const messagesHandler = async (req: FastifyRequest, reply: FastifyReply) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const model = String(body.model ?? 'auto');
       try {
@@ -470,12 +495,17 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
         const { status, body: errBody } = anthropicError(err);
         return reply.code(status).send(errBody);
       }
-    });
+    };
+    secured.post('/messages', messagesHandler);
+    secured.post('/v1/messages', messagesHandler);
+
     // Ước lượng token (Claude Code gọi trước khi gửi) - ~4 ký tự / token
-    secured.post('/messages/count_tokens', async (req) => {
+    const countTokensHandler = async (req: FastifyRequest) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       return { input_tokens: Math.ceil(JSON.stringify([body.system ?? '', body.messages ?? [], body.tools ?? []]).length / 4) };
-    });
+    };
+    secured.post('/messages/count_tokens', countTokensHandler);
+    secured.post('/v1/messages/count_tokens', countTokensHandler);
 
     // Endpoint xem và set nhanh model mặc định & model dự phòng qua API Token (Postman / AI Agent)
     secured.get('/config', async () => gateway.getSettings());
@@ -485,7 +515,7 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
     secured.post('/models/default', async (req) => gateway.quickSet((req.body ?? {}) as Record<string, unknown>));
     secured.put('/models/default', async (req) => gateway.quickSet((req.body ?? {}) as Record<string, unknown>));
 
-    secured.get('/models', async () => {
+    const modelsHandler = async () => {
       const s = gateway.getSettings();
       const realModels = await gateway.allModels();
       const virtualModels = [
@@ -501,22 +531,46 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
           context_length: 128000,
         })),
       ];
+      // Standard AI Agent Aliases để Claude Code, Codex, Cursor không bao giờ báo model not found
+      const agentAliases = [
+        { id: 'claude-3-7-sonnet-20250219', object: 'model', owned_by: 'anthropic', name: 'Claude 3.7 Sonnet (Anthropic Alias)', context_length: 200000 },
+        { id: 'claude-3-5-sonnet-20241022', object: 'model', owned_by: 'anthropic', name: 'Claude 3.5 Sonnet (Anthropic Alias)', context_length: 200000 },
+        { id: 'claude-3-5-haiku-20241022', object: 'model', owned_by: 'anthropic', name: 'Claude 3.5 Haiku (Anthropic Alias)', context_length: 200000 },
+        { id: 'claude-3-opus-20240229', object: 'model', owned_by: 'anthropic', name: 'Claude 3 Opus (Anthropic Alias)', context_length: 200000 },
+        { id: 'claude-sonnet-4-6', object: 'model', owned_by: 'anthropic', name: 'Claude Sonnet 4.6 (Preview Alias)', context_length: 200000 },
+        { id: 'gpt-4o', object: 'model', owned_by: 'openai', name: 'GPT-4o (OpenAI Alias)', context_length: 128000 },
+        { id: 'gpt-4o-mini', object: 'model', owned_by: 'openai', name: 'GPT-4o Mini (OpenAI Alias)', context_length: 128000 },
+        { id: 'o1', object: 'model', owned_by: 'openai', name: 'o1 (OpenAI Alias)', context_length: 128000 },
+        { id: 'o3-mini', object: 'model', owned_by: 'openai', name: 'o3-mini (OpenAI Alias)', context_length: 128000 },
+        { id: 'deepseek-chat', object: 'model', owned_by: 'deepseek', name: 'DeepSeek-V3 Chat (Alias)', context_length: 64000 },
+        { id: 'deepseek-reasoner', object: 'model', owned_by: 'deepseek', name: 'DeepSeek-R1 Reasoner (Alias)', context_length: 64000 },
+        { id: 'gemini-2.5-flash', object: 'model', owned_by: 'gemini', name: 'Gemini 2.5 Flash (Google Alias)', context_length: 1048576 },
+        { id: 'gemini-2.5-pro', object: 'model', owned_by: 'gemini', name: 'Gemini 2.5 Pro (Google Alias)', context_length: 1048576 },
+      ];
       return {
         object: 'list',
         data: [
           ...virtualModels,
+          ...agentAliases,
           ...realModels.map((m) => ({ id: m.id, object: 'model', owned_by: m.provider, name: m.name, context_length: m.contextLength, pricing: m.pricing, is_free: m.isFree ?? false })),
         ],
       };
-    });
+    };
+    secured.get('/models', modelsHandler);
+    secured.get('/v1/models', modelsHandler);
     // id có dấu "/" (vd anthropic/claude-x) nên dùng wildcard
     secured.get('/models/*', async (req) => gateway.modelInfo((req.params as { '*': string })['*']));
+    secured.get('/v1/models/*', async (req) => gateway.modelInfo((req.params as { '*': string })['*']));
     secured.get('/providers', async () => gateway.providers());
     secured.get('/key', async () => gateway.keyInfo());
     secured.get('/usage', async (req) => gateway.usage(Number((req.query as { hours?: string }).hours) || 24));
-    secured.post('/chat/completions', async (req, reply) => pipe(reply, await gateway.chat((req.body ?? {}) as Record<string, unknown>, 'api', callerOf(req))));
+    const chatHandler = async (req: FastifyRequest, reply: FastifyReply) => pipe(reply, await gateway.chat((req.body ?? {}) as Record<string, unknown>, 'api', callerOf(req)));
+    secured.post('/chat/completions', chatHandler);
+    secured.post('/v1/chat/completions', chatHandler);
     secured.post('/completions', async (req, reply) => pipe(reply, await gateway.completions((req.body ?? {}) as Record<string, unknown>)));
+    secured.post('/v1/completions', async (req, reply) => pipe(reply, await gateway.completions((req.body ?? {}) as Record<string, unknown>)));
     secured.post('/embeddings', async (req, reply) => pipe(reply, await gateway.embeddings((req.body ?? {}) as Record<string, unknown>)));
+    secured.post('/v1/embeddings', async (req, reply) => pipe(reply, await gateway.embeddings((req.body ?? {}) as Record<string, unknown>)));
   });
 }
 

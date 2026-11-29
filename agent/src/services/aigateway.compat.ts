@@ -201,6 +201,264 @@ export function anthropicError(err: unknown): { status: number; body: Json } {
   return { status, body: { type: 'error', error: { type, message: (err as Error).message } } };
 }
 
+// ------------------------------------------------------------------------ OpenAI -> Anthropic Native Payload
+
+export function openAiToAnthropicPayload(body: Json, model: string): Json {
+  const rawMessages = (Array.isArray(body.messages) ? body.messages : []) as Json[];
+  const systemParts: string[] = [];
+  const messages: Json[] = [];
+
+  for (const m of rawMessages) {
+    const role = String(m.role ?? 'user');
+    if (role === 'system' || role === 'developer') {
+      const text = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+      if (text) systemParts.push(text);
+      continue;
+    }
+    if (role === 'tool') {
+      messages.push({
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: String(m.tool_call_id ?? ''),
+            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''),
+          },
+        ],
+      });
+      continue;
+    }
+    if (role === 'assistant') {
+      const contentBlocks: Json[] = [];
+      if (typeof m.content === 'string' && m.content) {
+        contentBlocks.push({ type: 'text', text: m.content });
+      }
+      if (Array.isArray(m.tool_calls)) {
+        for (const tc of m.tool_calls as Json[]) {
+          const fn = (tc.function ?? {}) as Json;
+          contentBlocks.push({
+            type: 'tool_use',
+            id: String(tc.id ?? id('toolu')),
+            name: String(fn.name ?? ''),
+            input: safeJson(String(fn.arguments ?? '{}')),
+          });
+        }
+      }
+      messages.push({
+        role: 'assistant',
+        content: contentBlocks.length === 1 && contentBlocks[0].type === 'text' ? (contentBlocks[0].text as string) : contentBlocks.length ? contentBlocks : '',
+      });
+      continue;
+    }
+    // user message
+    messages.push({
+      role: 'user',
+      content: m.content,
+    });
+  }
+
+  // Anthropic yêu cầu role user/assistant xen kẽ: gộp các message cùng role liên tiếp
+  const normalizedMessages: Json[] = [];
+  for (const msg of messages) {
+    const prev = normalizedMessages[normalizedMessages.length - 1];
+    if (prev && prev.role === msg.role) {
+      const prevContent = Array.isArray(prev.content) ? prev.content : [{ type: 'text', text: String(prev.content ?? '') }];
+      const nextContent = Array.isArray(msg.content) ? msg.content : [{ type: 'text', text: String(msg.content ?? '') }];
+      prev.content = [...prevContent, ...nextContent];
+    } else {
+      normalizedMessages.push(msg);
+    }
+  }
+
+  if (normalizedMessages.length === 0 || normalizedMessages[0].role !== 'user') {
+    normalizedMessages.unshift({ role: 'user', content: 'Hello' });
+  }
+
+  const out: Json = {
+    model,
+    messages: normalizedMessages,
+    max_tokens: Number(body.max_tokens) || 4096,
+    stream: Boolean(body.stream),
+  };
+  if (systemParts.length) out.system = systemParts.join('\n\n');
+  if (body.temperature !== undefined) out.temperature = body.temperature;
+  if (body.top_p !== undefined) out.top_p = body.top_p;
+  if (Array.isArray(body.stop)) out.stop_sequences = body.stop;
+
+  if (Array.isArray(body.tools) && body.tools.length) {
+    out.tools = (body.tools as Json[])
+      .filter((t) => (t.function as Json)?.name)
+      .map((t) => {
+        const fn = (t.function ?? {}) as Json;
+        return {
+          name: fn.name,
+          description: fn.description ?? '',
+          input_schema: fn.parameters ?? { type: 'object', properties: {} },
+        };
+      });
+  }
+
+  return out;
+}
+
+export function anthropicToOpenAiResponse(json: Json, model: string): Json {
+  const content = (Array.isArray(json.content) ? json.content : []) as Json[];
+  const text = content.filter((b) => b.type === 'text').map((b) => String(b.text ?? '')).join('');
+  const toolCalls = content
+    .filter((b) => b.type === 'tool_use')
+    .map((b) => ({
+      id: String(b.id ?? id('call')),
+      type: 'function',
+      function: {
+        name: String(b.name ?? ''),
+        arguments: JSON.stringify(b.input ?? {}),
+      },
+    }));
+
+  const stopReason = String(json.stop_reason ?? 'end_turn');
+  const finishReason = stopReason === 'tool_use' ? 'tool_calls' : stopReason === 'max_tokens' ? 'length' : 'stop';
+  const usage = (json.usage ?? {}) as Json;
+  const promptTokens = Number(usage.input_tokens ?? 0);
+  const completionTokens = Number(usage.output_tokens ?? 0);
+
+  return {
+    id: String(json.id ?? id('chatcmpl')),
+    object: 'chat.completion',
+    created: Math.floor(Date.now() / 1000),
+    model,
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: text || null,
+          ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+        },
+        finish_reason: finishReason,
+      },
+    ],
+    usage: {
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      total_tokens: promptTokens + completionTokens,
+    },
+  };
+}
+
+async function* anthropicSseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event: string; data: Json }> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let currentEvent = 'message';
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let index: number;
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) {
+        currentEvent = 'message';
+        continue;
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim();
+        continue;
+      }
+      if (line.startsWith('data:')) {
+        const raw = line.slice(5).trim();
+        if (!raw || raw === '[DONE]') continue;
+        try {
+          yield { event: currentEvent, data: JSON.parse(raw) as Json };
+        } catch {}
+      }
+    }
+  }
+}
+
+export function anthropicStreamToOpenAi(upstream: Response, model: string): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const chunkId = id('chatcmpl');
+      const created = Math.floor(Date.now() / 1000);
+      const send = (data: Json) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+
+      let promptTokens = 0;
+      let completionTokens = 0;
+
+      try {
+        for await (const { event, data } of anthropicSseEvents(upstream.body!)) {
+          if (event === 'message_start') {
+            const msg = (data.message ?? {}) as Json;
+            const u = (msg.usage ?? {}) as Json;
+            promptTokens = Number(u.input_tokens ?? 0);
+          } else if (event === 'content_block_delta') {
+            const delta = (data.delta ?? {}) as Json;
+            if (delta.type === 'text_delta' && typeof delta.text === 'string') {
+              send({
+                id: chunkId,
+                object: 'chat.completion.chunk',
+                created,
+                model,
+                choices: [{ index: 0, delta: { content: delta.text }, finish_reason: null }],
+              });
+            } else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+              const idx = Number(data.index ?? 0);
+              send({
+                id: chunkId,
+                object: 'chat.completion.chunk',
+                created,
+                model,
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      tool_calls: [
+                        {
+                          index: idx,
+                          function: { arguments: delta.partial_json },
+                        },
+                      ],
+                    },
+                    finish_reason: null,
+                  },
+                ],
+              });
+            }
+          } else if (event === 'message_delta') {
+            const u = (data.usage ?? {}) as Json;
+            completionTokens = Number(u.output_tokens ?? 0);
+            const delta = (data.delta ?? {}) as Json;
+            const stop = String(delta.stop_reason ?? 'end_turn');
+            const finishReason = stop === 'tool_use' ? 'tool_calls' : stop === 'max_tokens' ? 'length' : 'stop';
+            send({
+              id: chunkId,
+              object: 'chat.completion.chunk',
+              created,
+              model,
+              choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
+              usage: {
+                prompt_tokens: promptTokens,
+                completion_tokens: completionTokens,
+                total_tokens: promptTokens + completionTokens,
+              },
+            });
+          }
+        }
+      } catch (err) {
+        send({ error: { message: (err as Error).message } });
+      }
+
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+  return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+}
+
 // ------------------------------------------------------------------------ Ollama <-> OpenAI
 
 export function ollamaChatToOpenAi(body: Json, generate = false): Json {

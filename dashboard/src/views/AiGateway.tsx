@@ -47,6 +47,7 @@ import {
 } from 'lucide-react';
 import { useFeedback } from '../components/feedback';
 import { Badge, Button, Card, CopyButton, EmptyState, ErrorBox, Field, IconButton, Modal, Notice, PageHeader, Select, Spinner, Tabs, Toggle, cn, td, th, tr } from '../components/ui';
+import { AiAgentConfigGenerator } from '../components/AiAgentConfigGenerator';
 import { del, get, getToken, post, put } from '../lib/api';
 import { formatRelative, txaformat } from '../lib/format';
 import { useApi } from '../lib/hooks';
@@ -3356,7 +3357,7 @@ function OverviewTab({
   const logs = useApi<GatewayLog[]>('/api/ai/gateway/logs', 15000);
   const orConfigured = providers.some((p) => p.id === 'openrouter' && p.configured);
   const orStatus = useApi<OpenRouterStatus>(orConfigured ? '/api/ai/openrouter/status' : null);
-  const [integrationTab, setIntegrationTab] = useState<'postman' | 'claude' | 'cursor' | 'cline' | 'openwebui' | 'dify' | 'n8n' | 'aider' | 'curl' | 'python' | 'node'>('postman');
+  void orStatus;
 
   // Tính toán các loại Base URL chính xác theo cổng và mạng
   const currentPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80') || '2083';
@@ -3386,6 +3387,7 @@ function OverviewTab({
   const base = urlMode === 'docker' ? dockerLinuxBase : urlMode === 'custom' ? customBase : urlMode === 'tunnel' && tunnelBase ? tunnelBase : directBase;
 
   const model = gateway.tier1Model || gateway.defaultModel || 'auto';
+  void model;
   const day = (logs.data ?? []).filter((l) => Date.now() - new Date(l.at).getTime() < 86_400_000);
   const ok = day.filter((l) => l.status >= 200 && l.status < 300).length;
   const tokens = day.reduce((s, l) => s + (l.promptTokens ?? 0) + (l.completionTokens ?? 0), 0);
@@ -3402,196 +3404,7 @@ function OverviewTab({
   const tier3Resolved = gateway.tier3Model || gateway.fallbacks[1] || null;
 
   const activeKeyStr = keys[0]?.masked ? '<API_KEY_CỦA_BẠN>' : gateway.apiKey;
-
-  const integrations = {
-    postman: {
-      name: 'Postman & API',
-      badge: '1-Click Import',
-      desc: 'Import Collection đầy đủ vào Postman để test Auto Routing & Set nhanh Model Default/Fallback trực tiếp từ xa mà không cần vào Dashboard.',
-      code: `=== BƯỚC 1: IMPORT 1-CLICK VÀO POSTMAN ===
-1. Mở Postman -> Bấm nút "Import" (góc trên bên trái).
-2. Dán đường link sau vào ô Import URL:
-   ${base}/postman.json
-(Postman sẽ tự động import toàn bộ 9 Request kèm biến môi trường {{baseUrl}} và {{apiKey}})
-
-=== BƯỚC 2: TRA CỨU HƯỚNG DẪN TỰ ĐỘNG CHO AI AGENT (KHÔNG CẦN TOKEN) ===
-GET ${base}/guide
-(Trả về toàn bộ danh sách endpoint, model aliases: auto, tier1, tier2, tier3)
-
-=== BƯỚC 3: TEST CHAT VỚI AUTO-ROUTING 3 TẦNG ===
-POST ${base}/chat/completions
-Header:
-  Authorization: Bearer ${activeKeyStr}
-  Content-Type: application/json
-Body:
-{
-  "model": "auto",
-  "messages": [{"role": "user", "content": "Xin chào ZenPanel AI Gateway!"}],
-  "stream": false
-}
-
-=== BƯỚC 4: SET NHANH MODEL MỚI TỨC THÌ (THAY THẾ MODEL HIỆN TẠI QUA POSTMAN) ===
-Khi test thấy 1 model mới trả về mã 200 ngon lành, gọi ngay lệnh này để set làm Default / Fallback:
-POST ${base}/config
-Header:
-  Authorization: Bearer ${activeKeyStr}
-  Content-Type: application/json
-Body:
-{
-  "model": "gemini-3.5-flash-lite",
-  "tier1Model": "gemini-3.5-flash-lite",
-  "tier2Model": "openai/gpt-4o-mini",
-  "fallbacks": ["openai/gpt-4o-mini"]
-}
-=> Gateway sẽ lưu và áp dụng ngay lập tức cho toàn bộ các ứng dụng bên ngoài!`,
-    },
-    claude: {
-      name: 'Claude Code',
-      badge: 'CLI Agent',
-      desc: 'Công cụ lập trình terminal mới nhất từ Anthropic. Hỗ trợ đầy đủ định tuyến 3 Tầng & RTK Token Saver.',
-      code: `# 1. Thiết lập biến môi trường trỏ về ZenPanel AI Gateway
-export ANTHROPIC_BASE_URL="${base}"
-export ANTHROPIC_API_KEY="${activeKeyStr}"
-
-# 2. Khởi chạy Claude Code với Model Tier 1 hoặc auto
-claude --model tier1
-
-# Mẹo: Claude Code nén output terminal tự động qua RTK Token Saver của ZenPanel!`,
-    },
-    cursor: {
-      name: 'Cursor IDE',
-      badge: 'AI IDE',
-      desc: 'Cấu hình Cursor dùng chung 1 Base URL duy nhất, tự failover sang Tier 2 khi Tier 1 hết hạn ngạch.',
-      code: `// Trong Cursor Settings -> Models -> OpenAI API:
-OpenAI API Key: ${activeKeyStr}
-Override OpenAI Base URL: ${base}
-
-// Thêm các custom model IDs trong ô "Add Model":
-- tier1                       (Tự động gọi model chính cao cấp)
-- tier2                       (Model tốc độ cao giá rẻ: Flash Lite / DeepSeek)
-- tier3                       (Tầng miễn phí cứu cánh)
-- auto                        (Định tuyến thông minh)`,
-    },
-    cline: {
-      name: 'Cline / Roo Code',
-      badge: 'VS Code Extension',
-      desc: 'Autonomous coding agent trong Visual Studio Code. Không lo bị dừng code giữa chừng khi gặp 429.',
-      code: `// Cấu hình trong Cline Settings:
-API Provider: OpenAI Compatible
-Base URL: ${base}
-API Key: ${activeKeyStr}
-Model ID: tier1 (hoặc: auto / gemini/gemini-3.5-flash-lite)
-
-// Tính năng RTK Token Saver của ZenPanel giúp giảm 30%-60% token terminal / file diff cho Cline!`,
-    },
-    openwebui: {
-      name: 'Open WebUI',
-      badge: 'Web UI',
-      desc: 'Giao diện web chat ChatGPT tự host cực đẹp. Kết nối siêu tốc qua Docker nội bộ hoặc VPS IP.',
-      code: `# Chạy Open WebUI bằng Docker kết nối tới ZenPanel AI Gateway:
-docker run -d -p 3000:8080 \\
-  -e OPENAI_API_BASE_URL="${dockerBase}" \\
-  -e OPENAI_API_KEY="${activeKeyStr}" \\
-  -v open-webui:/app/backend/data \\
-  --name open-webui \\
-  --restart always \\
-  ghcr.io/open-webui/open-webui:main
-
-# Lưu ý: Các model auto, tier1, tier2, tier3 đã được ZenPanel đưa sẵn vào danh sách /models, bạn chỉ cần chọn trong dropdown!`,
-    },
-    dify: {
-      name: 'Dify & FastGPT',
-      badge: 'LLMOps',
-      desc: 'Nền tảng tạo AI App & RAG Workflows. Kết nối dễ dàng theo chuẩn OpenAI API-compatible.',
-      code: `=== CẤU HÌNH TRONG DIFY (Settings -> Model Provider -> OpenAI-API-compatible) ===
-
-1. Provider: OpenAI-API-compatible
-2. Model Name: auto (hoặc tier1, tier2, tier3, gemini-3.5-flash-lite)
-3. Server URL (Base URL):
-   ${dockerBase}  (Khuyên dùng nếu Dify chạy Docker cùng VPS)
-   ${base}        (Nếu Dify chạy ở máy chủ khác)
-4. API Key:
-   ${activeKeyStr}`,
-    },
-    aider: {
-      name: 'Aider / Codex',
-      badge: 'Pair Programming',
-      desc: 'Công cụ CLI pair programming nổi tiếng trên terminal.',
-      code: `# Chạy Aider qua ZenPanel AI Gateway
-aider \\
-  --openai-api-base "${base}" \\
-  --openai-api-key "${activeKeyStr}" \\
-  --model "openai/tier1"`,
-    },
-    n8n: {
-      name: 'n8n Workflow',
-      badge: 'Automation',
-      desc: 'Tự động hóa workflow AI. Dùng Base URL Docker nội bộ để đạt tốc độ phản hồi cực nhanh dưới 1ms.',
-      code: `=== THIẾT LẬP N8N & DIFY VỚI ZENPANEL AI GATEWAY ===
-
-1. Base URL (Khuyên dùng nội bộ Docker):
-   ${dockerBase}
-   (Nếu gọi từ xa qua internet: ${base})
-
-2. API Key:
-   ${activeKeyStr} (hoặc tạo key mới tại tab "Cấp phát API Keys")
-
-3. Model Name:
-   - auto (ZenPanel tự động phân luồng)
-   - tier1 (Model mạnh nhất)
-   - tier2 (Model tiết kiệm)
-   - agent/coder (Sub-Agent chuyên gia của bạn)`,
-    },
-    curl: {
-      name: 'cURL',
-      badge: 'REST API',
-      desc: 'Gọi trực tiếp qua HTTP/SSE từ bất kỳ ngôn ngữ lập trình nào.',
-      code: `curl ${base}/chat/completions \\
-  -H "Authorization: Bearer ${activeKeyStr}" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "model": "${model}",
-    "stream": true,
-    "messages": [
-      {"role": "user", "content": "Xin chào! Kiểm tra hệ thống ZenPanel AI Gateway."}
-    ]
-  }'`,
-    },
-    python: {
-      name: 'OpenAI Python',
-      badge: 'Python SDK',
-      desc: 'Thư viện openai-python chính thức, đổi base_url là chạy 100% mượt mà.',
-      code: `from openai import OpenAI
-
-client = OpenAI(
-    base_url="${base}",
-    api_key="${activeKeyStr}"
-)
-
-res = client.chat.completions.create(
-    model="${model}",
-    messages=[{"role": "user", "content": "Phân tích đoạn code sau..."}]
-)
-print(res.choices[0].message.content)`,
-    },
-    node: {
-      name: 'OpenAI Node.js',
-      badge: 'TypeScript / Node',
-      desc: 'Thư viện openai npm package chính thức.',
-      code: `import OpenAI from 'openai';
-
-const client = new OpenAI({
-  baseURL: '${base}',
-  apiKey: '${activeKeyStr}',
-});
-
-const res = await client.chat.completions.create({
-  model: '${model}',
-  messages: [{ role: 'user', content: 'Xin chào!' }],
-});
-console.log(res.choices[0].message.content);`,
-    },
-  };
+  void activeKeyStr;
 
   return (
     <div className="space-y-5">
@@ -4084,44 +3897,23 @@ console.log(res.choices[0].message.content);`,
               </div>
             </div>
 
-            {/* QUICK INTEGRATION TABS (9ROUTER STYLE) */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800 pb-2">
-                {(Object.keys(integrations) as (keyof typeof integrations)[]).map((tabKey) => {
-                  const it = integrations[tabKey];
-                  const isCur = integrationTab === tabKey;
-                  return (
-                    <button
-                      key={tabKey}
-                      type="button"
-                      onClick={() => setIntegrationTab(tabKey)}
-                      className={cn(
-                        'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition',
-                        isCur ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/50' : 'bg-slate-800 text-slate-400 hover:text-white'
-                      )}
-                    >
-                      <span>{it.name}</span>
-                      <span className={cn('text-[10px] px-1 py-0.2 rounded font-normal', isCur ? 'bg-indigo-700/80 text-indigo-100' : 'bg-slate-700 text-slate-400')}>
-                        {it.badge}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>{integrations[integrationTab].desc}</span>
-                <CopyButton value={integrations[integrationTab].code} label="Sao chép toàn bộ" />
-              </div>
-
-              <pre className="mono max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-[#0a0e17] p-4 text-xs text-emerald-200 border border-slate-800/80">
-                {integrations[integrationTab].code}
-              </pre>
-
-              <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-3 pt-1">
-                <span>• Alias khả dụng: <code className="text-white">tier1</code>, <code className="text-white">tier2</code>, <code className="text-white">tier3</code>, <code className="text-white">auto</code></span>
-                <span>• Sub-Agents: <code className="text-purple-300">agent/&lt;tên_agent&gt;</code></span>
-              </div>
+            {/* UNIVERSAL AI AGENT CONFIGURATOR (CROSS-PLATFORM & MULTI-AGENT) */}
+            <div className="pt-2">
+              <AiAgentConfigGenerator
+                base={base}
+                directBase={directBase}
+                tunnelBase={tunnelBase}
+                dockerBase={dockerBase}
+                customBase={customBase}
+                panelOrigin={window.location.origin}
+                keys={keys.map((k) => ({ id: k.id, name: k.name, masked: k.masked, key: (k as { key?: string }).key }))}
+                activeApiKey={gateway.apiKey}
+                models={models.map((m) => ({ id: m.id, name: m.name, provider: m.provider }))}
+                tier1Model={tier1Resolved}
+                tier2Model={tier2Resolved}
+                tier3Model={tier3Resolved}
+                defaultModel={gateway.defaultModel}
+              />
             </div>
           </div>
         </Card>

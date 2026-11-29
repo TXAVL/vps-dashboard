@@ -417,6 +417,12 @@ export class AiService {
     });
   }
 
+  isConfigured(id: string): boolean {
+    const list = this.list();
+    const target = list.find((p) => p.id === id);
+    return Boolean(target?.configured && target.activeAccounts > 0);
+  }
+
   /** Lấy danh sách accounts của 1 provider, tự động phục hồi nếu rate limit đã hết hạn */
   getAccounts(id: string): AiAccountKey[] {
     const def = provider(id);

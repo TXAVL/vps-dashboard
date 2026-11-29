@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Gauge, Layers, Plug, Plus, Save, Trash2 } from 'luc
 import { useFeedback } from '../components/feedback';
 import { Badge, Button, Card, CopyButton, EmptyState, Field, IconButton, Modal, Select } from '../components/ui';
 import { put } from '../lib/api';
+import { AiAgentConfigGenerator } from '../components/AiAgentConfigGenerator';
 
 export interface Combo {
   name: string;
@@ -124,7 +125,21 @@ export function ConnectTab({
         )}
       </Card>
 
-      <Card title="Kết nối đa chuẩn API" icon={Plug}>
+      <AiAgentConfigGenerator
+        base={`${base}/zen/v1`}
+        directBase={`${base}/zen/v1`}
+        tunnelBase={null}
+        dockerBase="http://172.17.0.1:2083/zen/v1"
+        panelOrigin={base}
+        keys={keys.map((k) => ({ id: k.id, name: k.name, masked: k.masked }))}
+        activeApiKey={keys[0]?.masked || 'tzp_live_xxxxxxxxxxxxxxxxxxxxxxxx'}
+        models={[
+          ...combos.map((c) => ({ id: c.name, name: `Combo: ${c.name}` })),
+          ...models.map((m) => ({ id: m.id, name: m.id })),
+        ]}
+      />
+
+      <Card title="Kết nối đa chuẩn API (Thủ công / cURL)" icon={Plug}>
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
             <div className="text-sm font-bold text-white">OpenAI-compatible <Badge tone="green">/zen/v1</Badge></div>
