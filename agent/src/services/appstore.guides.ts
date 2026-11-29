@@ -84,4 +84,29 @@ export const APP_GUIDES: Record<string, AppGuide> = {
   anythingllm: { steps: [OPEN, 'Trình hướng dẫn đầu tiên: chọn LLM Provider (OpenAI, Anthropic, Gemini, OpenRouter, NVIDIA NIM hoặc "Generic OpenAI" = AI Gateway).', 'Tạo Workspace, tải tài liệu lên để chat với tài liệu.'] },
   nginx: { steps: [OPEN, 'Đặt file website vào volume html (Docker → Volumes) hoặc dùng mục Websites để chạy site trực tiếp trên máy chủ.'] },
   cloudflared: { steps: ['Tạo Tunnel trong Cloudflare Zero Trust → Networks → Tunnels, copy Token khi chọn "Docker".', 'Thêm Public Hostname trỏ tới http://localhost:<cổng app> để có domain riêng cố định.'] },
+  '9router': {
+    steps: [
+      OPEN,
+      'Mở Dashboard 9Router ở cổng đã chọn (mặc định 20128) để cấu hình Provider / OAuth / Combos.',
+      'Để điều phối qua ZenPanel: vào AI Gateway → Nhà cung cấp & Keys → chọn 9Router (Self-Hosted) và trỏ URL http://127.0.0.1:<cổng>/v1.',
+    ],
+  },
+  crawl4ai: {
+    steps: [
+      OPEN,
+      'Mở http://<host>:<cổng>/playground để thử crawl URL sang Markdown hoặc gọi POST /crawl từ AI Agent / n8n.',
+    ],
+  },
+  beszel: {
+    steps: [
+      OPEN,
+      'Tạo tài khoản admin ở lần truy cập đầu tiên, sau đó bấm "+ Add System" để lấy lệnh gắn agent lên các VPS cần theo dõi.',
+    ],
+  },
+  pocketbase: {
+    steps: [
+      OPEN,
+      'Truy cập <link>/_/ để mở trang quản trị Admin UI và tạo tài khoản quản trị lần đầu.',
+    ],
+  },
 };

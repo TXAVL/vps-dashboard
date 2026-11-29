@@ -1073,4 +1073,82 @@ export const APP_CATALOG: AppDefinition[] = [
       command: 'pkg install -y wireguard wireguard-tools',
     },
   },
+  // --- Ứng dụng AI & Dev bổ sung ---
+  {
+    id: '9router',
+    name: '9Router AI Gateway',
+    description: 'AI Gateway & LLM Router tự host với 3-Tier fallback, RTK Token Saver và nối OpenAI/Anthropic/Gemini/OpenRouter qua 1 endpoint.',
+    category: 'ai',
+    icon: 'Waypoints',
+    website: 'https://github.com/decolua/9router',
+    usesAiKeys: true,
+    params: [portParam('port', 'Cổng Web & API', 20128)],
+    webPort: 'port',
+    compose: (p, c, ctx) => {
+      const env: Record<string, string> = {};
+      if (ctx.ai.openai) env.OPENAI_API_KEY = ctx.ai.openai.key;
+      if (ctx.ai.anthropic) env.ANTHROPIC_API_KEY = ctx.ai.anthropic.key;
+      if (ctx.ai.gemini) env.GEMINI_API_KEY = ctx.ai.gemini.key;
+      if (ctx.ai.openrouter) env.OPENROUTER_API_KEY = ctx.ai.openrouter.key;
+      if (ctx.ai.deepseek) env.DEEPSEEK_API_KEY = ctx.ai.deepseek.key;
+      if (ctx.ai.groq) env.GROQ_API_KEY = ctx.ai.groq.key;
+      return service({
+        container: c,
+        image: 'decolua/9router:latest',
+        ports: [`${p.port}:20128`],
+        env,
+        volumes: { data: '/data' },
+      });
+    },
+  },
+  {
+    id: 'crawl4ai',
+    name: 'Crawl4AI',
+    description: 'Web Crawler & Scraper tối ưu cho LLM/AI Agent: chuyển trang web thành Markdown sạch qua REST API.',
+    category: 'ai',
+    icon: 'Globe',
+    website: 'https://crawl4ai.com',
+    params: [portParam('port', 'Cổng API / Playground', 11235)],
+    webPort: 'port',
+    compose: (p, c) =>
+      service({
+        container: c,
+        image: 'unclecode/crawl4ai:latest',
+        ports: [`${p.port}:11235`],
+      }),
+  },
+  {
+    id: 'beszel',
+    name: 'Beszel Server Monitor',
+    description: 'Dashboard giám sát nhiều VPS & Docker container siêu nhẹ, cảnh báo CPU/RAM/Disk theo thời gian thực.',
+    category: 'devops',
+    icon: 'Activity',
+    website: 'https://beszel.dev',
+    params: [portParam('port', 'Cổng Web UI', 8090)],
+    webPort: 'port',
+    compose: (p, c) =>
+      service({
+        container: c,
+        image: 'henrygd/beszel:latest',
+        ports: [`${p.port}:8090`],
+        volumes: { data: '/beszel_data' },
+      }),
+  },
+  {
+    id: 'pocketbase',
+    name: 'PocketBase',
+    description: 'Backend tất-cả-trong-một siêu nhẹ (SQLite + Realtime API + Auth + Admin UI) cho app web và bot.',
+    category: 'database',
+    icon: 'Database',
+    website: 'https://pocketbase.io',
+    params: [portParam('port', 'Cổng Web & API', 8091)],
+    webPort: 'port',
+    compose: (p, c) =>
+      service({
+        container: c,
+        image: 'ghcr.io/muchobien/pocketbase:latest',
+        ports: [`${p.port}:8090`],
+        volumes: { data: '/pb/pb_data' },
+      }),
+  },
 ];

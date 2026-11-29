@@ -9,6 +9,7 @@ import {
   ArrowUp,
   Bot,
   Boxes,
+  BrainCircuit,
   Briefcase,
   Building2,
   Check,
@@ -22,6 +23,7 @@ import {
   Globe,
   KeyRound,
   Layers,
+  LayoutGrid,
   ListOrdered,
   MessageSquare,
   Network,
@@ -36,6 +38,7 @@ import {
   Send,
   Sparkles,
   Star,
+  Table2,
   Terminal,
   Trash2,
   Users,
@@ -770,17 +773,21 @@ function ModelsTab({ onTry, gateway, saveGateway }: { onTry: (model: string) => 
   const [provider, setProvider] = useState('all');
   const [sort, setSort] = useState<'name' | 'context' | 'price'>('name');
   const [freeOnly, setFreeOnly] = useState(false);
+  const [longCtxOnly, setLongCtxOnly] = useState(false);
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
 
   const providers = useMemo(() => [...new Set((models.data ?? []).map((m) => m.provider))], [models.data]);
+  const isModelFree = (m: AiModel) => Boolean((m.pricing && m.pricing.prompt === 0 && m.pricing.completion === 0) || m.id.endsWith(':free'));
   const list = useMemo(() => {
     const q = query.toLowerCase();
     return (models.data ?? [])
-      .filter((m) => (provider === 'all' || m.provider === provider) && (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)))
-      .filter((m) => !freeOnly || (m.pricing && m.pricing.prompt === 0 && m.pricing.completion === 0) || m.id.endsWith(':free'))
+      .filter((m) => (provider === 'all' || m.provider === provider) && (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q) || (m.description ?? '').toLowerCase().includes(q)))
+      .filter((m) => !freeOnly || isModelFree(m))
+      .filter((m) => !longCtxOnly || (m.contextLength ?? 0) >= 128_000)
       .sort((a, b) =>
         sort === 'context' ? (b.contextLength ?? 0) - (a.contextLength ?? 0) : sort === 'price' ? (a.pricing?.prompt ?? 1e9) - (b.pricing?.prompt ?? 1e9) : a.id.localeCompare(b.id),
       );
-  }, [models.data, query, provider, sort, freeOnly]);
+  }, [models.data, query, provider, sort, freeOnly, longCtxOnly]);
 
   if (models.error) return <ErrorBox message={models.error} onRetry={models.reload} />;
   if (!models.data) return <Spinner label="Đang tải model từ các nhà cung cấp..." />;
@@ -789,18 +796,37 @@ function ModelsTab({ onTry, gateway, saveGateway }: { onTry: (model: string) => 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1">
+        <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
-          <input className="input h-10 py-0 pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Tìm trong ${models.data.length} model...`} />
+          <input className="input h-10 py-0 pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Tìm trong ${models.data.length} model (OpenRouter, Gemini, GPT, Claude...)`} />
         </div>
         <Select className="h-10 w-40 py-0" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
           <option value="name">Sắp xếp: tên</option>
           <option value="context">Context dài nhất</option>
           <option value="price">Giá rẻ nhất</option>
         </Select>
-        <label className="flex items-center gap-2 text-sm text-slate-400">
-          <Toggle checked={freeOnly} onChange={setFreeOnly} /> Miễn phí
+        <label className="flex items-center gap-2 rounded-xl border border-slate-800 bg-ink-950/60 px-3 py-2 text-xs font-semibold text-slate-300 cursor-pointer">
+          <Toggle checked={freeOnly} onChange={setFreeOnly} /> :free
         </label>
+        <label className="flex items-center gap-2 rounded-xl border border-slate-800 bg-ink-950/60 px-3 py-2 text-xs font-semibold text-slate-300 cursor-pointer">
+          <Toggle checked={longCtxOnly} onChange={setLongCtxOnly} /> ≥128K
+        </label>
+        <div className="flex rounded-xl border border-slate-800 bg-ink-950/80 p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode('cards')}
+            className={cn('flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition', viewMode === 'cards' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white')}
+          >
+            <LayoutGrid className="size-3.5" /> Thẻ
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('table')}
+            className={cn('flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition', viewMode === 'table' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white')}
+          >
+            <Table2 className="size-3.5" /> Bảng
+          </button>
+        </div>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {['all', ...providers].map((p) => (
@@ -814,56 +840,128 @@ function ModelsTab({ onTry, gateway, saveGateway }: { onTry: (model: string) => 
           </button>
         ))}
       </div>
-      <div className="overflow-x-auto rounded-2xl border border-slate-700/50">
-        <table className="w-full min-w-[820px] text-sm">
-          <thead>
-            <tr>
-              <th className={th}>Model</th>
-              <th className={cn(th, 'text-right')}>Context</th>
-              <th className={cn(th, 'text-right')}>Input / 1M</th>
-              <th className={cn(th, 'text-right')}>Output / 1M</th>
-              <th className={cn(th, 'text-right')}>Thao tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.slice(0, 300).map((m) => (
-              <tr key={m.id} className={tr}>
-                <td className={cn(td, 'max-w-[420px]')}>
-                  <div className="flex items-center gap-2">
-                    <ProviderLogo id={m.provider} size="sm" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 truncate font-semibold text-slate-100">
-                        {m.name}
-                        {((m.pricing && m.pricing.prompt === 0 && m.pricing.completion === 0) || m.id.endsWith(':free')) && <Badge tone="green">Free</Badge>}
-                        {gateway.defaultModel === m.id && <Badge tone="blue">Mặc định</Badge>}
-                        {gateway.tier3Model === m.id && <Badge tone="green">Tier 3</Badge>}
-                        {gateway.fallbacks.includes(m.id) && <Badge tone="amber">Dự phòng</Badge>}
+
+      {viewMode === 'cards' ? (
+        <>
+          <div className="grid gap-3 md:grid-cols-2">
+            {list.slice(0, 120).map((m) => {
+              const free = isModelFree(m);
+              return (
+                <div key={m.id} className="glass flex flex-col justify-between gap-3 border-slate-800/80 bg-ink-950/50 p-4 transition hover:border-purple-500/40">
+                  <div className="space-y-2">
+                    <div className="flex items-start gap-3">
+                      <ProviderLogo id={m.provider} size="md" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-bold text-slate-100">{m.name}</span>
+                          {free && <Badge tone="green">Free</Badge>}
+                          {gateway.tier1Model === m.id && <Badge tone="blue">Tier 1</Badge>}
+                          {gateway.tier2Model === m.id && <Badge tone="amber">Tier 2</Badge>}
+                          {gateway.tier3Model === m.id && <Badge tone="green">Tier 3</Badge>}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5">
+                          <code className="mono truncate text-xs text-slate-400">{m.id}</code>
+                          <CopyButton value={m.id} />
+                        </div>
                       </div>
-                      <div className="mono truncate text-xs text-slate-500">{m.id}</div>
+                    </div>
+                    {m.description && <p className="line-clamp-2 text-xs leading-relaxed text-slate-400">{m.description}</p>}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 text-slate-400 mono">
+                      <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-slate-200">{ctx(m.contextLength)} ctx</span>
+                      {m.pricing ? (
+                        <span>In {price(m.pricing.prompt)} · Out {price(m.pricing.completion)} /1M</span>
+                      ) : (
+                        <span>Theo gói provider</span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void saveGateway({ tier1Model: m.id, defaultModel: m.id }, `Tier 1 & Mặc định: ${m.id}`)}
+                        className={cn('rounded-lg border px-2 py-0.5 font-semibold transition', gateway.tier1Model === m.id ? 'border-indigo-400 bg-indigo-500/20 text-indigo-200' : 'border-slate-700 text-slate-300 hover:border-indigo-500 hover:text-white')}
+                      >
+                        Tier 1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void saveGateway({ tier2Model: m.id }, `Tier 2: ${m.id}`)}
+                        className={cn('rounded-lg border px-2 py-0.5 font-semibold transition', gateway.tier2Model === m.id ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 text-slate-300 hover:border-amber-500 hover:text-white')}
+                      >
+                        Tier 2
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void saveGateway({ tier3Model: m.id }, `Tier 3 (Free): ${m.id}`)}
+                        className={cn('rounded-lg border px-2 py-0.5 font-semibold transition', gateway.tier3Model === m.id ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : 'border-slate-700 text-slate-300 hover:border-emerald-500 hover:text-white')}
+                      >
+                        Tier 3
+                      </button>
+                      <Button size="xs" variant="soft" onClick={() => onTry(m.id)}>
+                        Thử
+                      </Button>
                     </div>
                   </div>
-                </td>
-                <td className={cn(td, 'mono text-right text-slate-300')}>{ctx(m.contextLength)}</td>
-                <td className={cn(td, 'mono text-right text-slate-300')}>{m.pricing ? price(m.pricing.prompt) : '—'}</td>
-                <td className={cn(td, 'mono text-right text-slate-300')}>{m.pricing ? price(m.pricing.completion) : '—'}</td>
-                <td className={cn(td, 'whitespace-nowrap text-right')}>
-                  <CopyButton value={m.id} />
-                  <IconButton icon={Star} title="Đặt làm model mặc định của gateway" className={gateway.defaultModel === m.id ? 'text-zen-amber' : ''} onClick={() => void saveGateway({ defaultModel: m.id }, `Model mặc định: ${m.id}`)} />
-                  <IconButton icon={Zap} title="Đặt làm Tier 3 (Free Safety Net)" className={gateway.tier3Model === m.id ? 'text-emerald-400' : ''} onClick={() => void saveGateway({ tier3Model: m.id }, `Tier 3 (Free): ${m.id}`)} />
-                  <IconButton
-                    icon={ListOrdered}
-                    title="Thêm vào danh sách dự phòng"
-                    disabled={gateway.fallbacks.includes(m.id) || gateway.fallbacks.length >= 5}
-                    onClick={() => void saveGateway({ fallbacks: [...gateway.fallbacks, m.id] }, `Đã thêm ${m.id} vào dự phòng`)}
-                  />
-                  <IconButton icon={MessageSquare} title="Thử trong Playground" onClick={() => onTry(m.id)} />
-                </td>
+                </div>
+              );
+            })}
+          </div>
+          {list.length > 120 && <p className="text-center text-xs text-slate-500">Hiển thị 120/{list.length} model, hãy tìm kiếm hoặc chọn nhà cung cấp để lọc.</p>}
+        </>
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-slate-700/50">
+          <table className="w-full min-w-[820px] text-sm">
+            <thead>
+              <tr>
+                <th className={th}>Model</th>
+                <th className={cn(th, 'text-right')}>Context</th>
+                <th className={cn(th, 'text-right')}>Input / 1M</th>
+                <th className={cn(th, 'text-right')}>Output / 1M</th>
+                <th className={cn(th, 'text-right')}>Thao tác</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {list.length > 300 && <p className="p-3 text-center text-xs text-slate-500">Hiển thị 300/{list.length} model, hãy tìm kiếm để lọc.</p>}
-      </div>
+            </thead>
+            <tbody>
+              {list.slice(0, 300).map((m) => (
+                <tr key={m.id} className={tr}>
+                  <td className={cn(td, 'max-w-[420px]')}>
+                    <div className="flex items-center gap-2">
+                      <ProviderLogo id={m.provider} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 truncate font-semibold text-slate-100">
+                          {m.name}
+                          {isModelFree(m) && <Badge tone="green">Free</Badge>}
+                          {gateway.defaultModel === m.id && <Badge tone="blue">Mặc định</Badge>}
+                          {gateway.tier3Model === m.id && <Badge tone="green">Tier 3</Badge>}
+                          {gateway.fallbacks.includes(m.id) && <Badge tone="amber">Dự phòng</Badge>}
+                        </div>
+                        <div className="mono truncate text-xs text-slate-500">{m.id}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className={cn(td, 'mono text-right text-slate-300')}>{ctx(m.contextLength)}</td>
+                  <td className={cn(td, 'mono text-right text-slate-300')}>{m.pricing ? price(m.pricing.prompt) : '—'}</td>
+                  <td className={cn(td, 'mono text-right text-slate-300')}>{m.pricing ? price(m.pricing.completion) : '—'}</td>
+                  <td className={cn(td, 'whitespace-nowrap text-right')}>
+                    <CopyButton value={m.id} />
+                    <IconButton icon={Star} title="Đặt làm model mặc định của gateway" className={gateway.defaultModel === m.id ? 'text-zen-amber' : ''} onClick={() => void saveGateway({ defaultModel: m.id }, `Model mặc định: ${m.id}`)} />
+                    <IconButton icon={Zap} title="Đặt làm Tier 3 (Free Safety Net)" className={gateway.tier3Model === m.id ? 'text-emerald-400' : ''} onClick={() => void saveGateway({ tier3Model: m.id }, `Tier 3 (Free): ${m.id}`)} />
+                    <IconButton
+                      icon={ListOrdered}
+                      title="Thêm vào danh sách dự phòng"
+                      disabled={gateway.fallbacks.includes(m.id) || gateway.fallbacks.length >= 5}
+                      onClick={() => void saveGateway({ fallbacks: [...gateway.fallbacks, m.id] }, `Đã thêm ${m.id} vào dự phòng`)}
+                    />
+                    <IconButton icon={MessageSquare} title="Thử trong Playground" onClick={() => onTry(m.id)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {list.length > 300 && <p className="p-3 text-center text-xs text-slate-500">Hiển thị 300/{list.length} model, hãy tìm kiếm để lọc.</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -3238,20 +3336,26 @@ function OverviewTab({
   gateway,
   saveGateway,
   providers,
+  models,
   keys,
   onOpenCreateKey,
   onSwitchToKeysTab,
+  onSwitchTab,
 }: {
   gateway: GatewaySettings;
   saveGateway: (patch: Partial<GatewaySettings>, msg: string) => Promise<void>;
   providers: AiProvider[];
+  models: AiModel[];
   keys: GatewayApiKeyView[];
   onOpenCreateKey: () => void;
   onSwitchToKeysTab: () => void;
+  onSwitchTab: (tab: TabId) => void;
 }) {
   const { tunnel } = usePanel();
   const { host: publicHost, rawIp } = usePublicHost();
   const logs = useApi<GatewayLog[]>('/api/ai/gateway/logs', 15000);
+  const orConfigured = providers.some((p) => p.id === 'openrouter' && p.configured);
+  const orStatus = useApi<OpenRouterStatus>(orConfigured ? '/api/ai/openrouter/status' : null);
   const [integrationTab, setIntegrationTab] = useState<'postman' | 'claude' | 'cursor' | 'cline' | 'openwebui' | 'dify' | 'n8n' | 'aider' | 'curl' | 'python' | 'node'>('postman');
 
   // Tính toán các loại Base URL chính xác theo cổng và mạng
@@ -3291,6 +3395,11 @@ function OverviewTab({
     .slice(0, 5);
   const connected = providers.filter((p) => p.configured).length;
   const totalAccounts = providers.reduce((sum, p) => sum + (p.totalAccounts ?? (p.configured ? 1 : 0)), 0);
+  const cost24h = day.reduce((s, l) => s + (l.costUsd ?? 0), 0);
+  const freeModels = models.filter((m) => (m.pricing && m.pricing.prompt === 0 && m.pricing.completion === 0) || m.id.endsWith(':free'));
+  const tier1Resolved = gateway.tier1Model || gateway.defaultModel || null;
+  const tier2Resolved = gateway.tier2Model || gateway.fallbacks[0] || null;
+  const tier3Resolved = gateway.tier3Model || gateway.fallbacks[1] || null;
 
   const activeKeyStr = keys[0]?.masked ? '<API_KEY_CỦA_BẠN>' : gateway.apiKey;
 
@@ -3538,7 +3647,152 @@ console.log(res.choices[0].message.content);`,
             {day.length} Req <span className="text-xs font-normal text-slate-400">({day.length ? Math.round((ok / day.length) * 100) : 100}% OK)</span>
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
-            {tokens.toLocaleString('vi-VN')} tokens xử lý
+            {tokens.toLocaleString('vi-VN')} tokens {cost24h > 0 ? `· $${cost24h.toFixed(4)}` : 'xử lý'}
+          </div>
+        </div>
+      </div>
+
+      {/* 9ROUTER × OPENROUTER VISUAL ROUTING PIPELINE & CREDITS */}
+      <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
+        <div className="glass space-y-4 border-purple-500/30 bg-gradient-to-br from-slate-950 via-indigo-950/20 to-purple-950/20 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex size-8 items-center justify-center rounded-xl bg-purple-600/25 text-purple-300 ring-1 ring-purple-500/30">
+                <Route className="size-4" />
+              </span>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-extrabold text-white">9Router Smart Routing Pipeline</h3>
+                  <Badge tone={gateway.enabled ? 'green' : 'amber'}>{gateway.enabled ? 'Live' : 'Đang tắt'}</Badge>
+                </div>
+                <p className="text-[11px] text-slate-400">Luồng xử lý request thực tế: RTK Compressor → Tier 1 → Tier 2 → Tier 3 → Fallbacks</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {freeModels.length > 0 && !gateway.tier3Model && (
+                <Button
+                  size="xs"
+                  variant="soft"
+                  icon={Zap}
+                  onClick={() => void saveGateway({ tier3Model: freeModels[0].id }, `Đã gán nhanh Tier 3 (Free): ${freeModels[0].id}`)}
+                >
+                  Gán nhanh Tier 3 (:free)
+                </Button>
+              )}
+              <Button size="xs" variant="ghost" onClick={() => onSwitchTab('routing')}>
+                Tuỳ chỉnh Định tuyến →
+              </Button>
+            </div>
+          </div>
+
+          {/* Pipeline Nodes */}
+          <div className="grid gap-2.5 sm:grid-cols-4">
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase text-emerald-300">
+                <span>0. RTK Saver</span>
+                <span>{gateway.rtkEnabled !== false ? 'ON' : 'OFF'}</span>
+              </div>
+              <div className="mono mt-1 text-xs font-bold text-white">{rtkSavedTotal > 0 ? `-${rtkSavedTotal.toLocaleString()} tok` : 'Nén ANSI & Log'}</div>
+              <div className="mt-1 text-[10px] text-slate-400">{gateway.injectIdentity ? 'Tiêm danh tính: Bật' : 'IDE Clean Prompt'}</div>
+            </div>
+
+            {[
+              { label: '1. Tier 1 (Primary)', model: tier1Resolved, border: 'border-indigo-500/40 bg-indigo-950/20', badge: 'text-indigo-300' },
+              { label: '2. Tier 2 (Workhorse)', model: tier2Resolved, border: 'border-amber-500/40 bg-amber-950/15', badge: 'text-amber-300' },
+              { label: '3. Tier 3 (Free Net)', model: tier3Resolved, border: 'border-emerald-500/40 bg-emerald-950/15', badge: 'text-emerald-300' },
+            ].map((node) => (
+              <div key={node.label} className={cn('rounded-xl border p-3', node.border)}>
+                <div className={cn('flex items-center justify-between text-[10px] font-bold uppercase', node.badge)}>
+                  <span>{node.label}</span>
+                  <span className={cn('size-2 rounded-full', node.model ? 'bg-emerald-400' : 'bg-slate-600')} />
+                </div>
+                <div className="mt-1 flex items-center gap-1.5">
+                  {node.model && <ProviderLogo id={node.model} size="sm" />}
+                  <span className="mono truncate text-xs font-semibold text-white">{node.model ?? 'Chưa cấu hình'}</span>
+                </div>
+                <div className="mt-1 truncate text-[10px] text-slate-400">{node.model ? node.model.split('/')[0] : 'Nhảy bước kế tiếp'}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Provider Pool Health Strip */}
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3">
+            <span className="mr-1 text-[11px] font-semibold text-slate-400">Upstreams:</span>
+            {providers.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onSwitchTab('providers')}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition',
+                  p.configured
+                    ? p.lastTest?.ok === false
+                      ? 'border-rose-500/40 bg-rose-950/20 text-rose-200'
+                      : 'border-emerald-500/30 bg-emerald-950/15 text-slate-200 hover:border-emerald-400'
+                    : 'border-slate-800 bg-ink-950/40 text-slate-500 hover:text-slate-300',
+                )}
+              >
+                <span className={cn('size-1.5 rounded-full', !p.configured ? 'bg-slate-600' : p.lastTest?.ok === false ? 'bg-rose-400' : 'bg-emerald-400')} />
+                <span className="font-semibold">{p.id}</span>
+                {p.configured && <span className="mono text-[10px] text-slate-400">{p.activeAccounts ?? 0}/{p.totalAccounts ?? 0}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* OpenRouter Credits & Models Quick Card */}
+        <div className="glass flex flex-col justify-between gap-3 border-slate-700/60 bg-ink-950/70 p-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <ProviderLogo id="openrouter" />
+              <div>
+                <div className="text-sm font-extrabold text-white">OpenRouter Hub</div>
+                <div className="text-[11px] text-slate-400">
+                  {orConfigured ? `Sort: ${gateway.openrouterSort ?? 'default'} · ${freeModels.length} :free` : 'Chưa kết nối API Key'}
+                </div>
+              </div>
+            </div>
+            <Button size="xs" variant="ghost" onClick={() => onSwitchTab('models')}>
+              Kho Model →
+            </Button>
+          </div>
+
+          {orConfigured && orStatus.data ? (
+            <div className="space-y-2 rounded-xl border border-purple-500/25 bg-purple-950/15 p-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Số dư / Hạn mức:</span>
+                <span className="mono font-bold text-emerald-300">
+                  {orStatus.data.credits
+                    ? `$${orStatus.data.credits.remaining.toFixed(4)} / $${orStatus.data.credits.totalCredits.toFixed(2)}`
+                    : orStatus.data.keyInfo?.limitRemaining !== null && orStatus.data.keyInfo?.limitRemaining !== undefined
+                      ? `$${orStatus.data.keyInfo.limitRemaining.toFixed(4)}`
+                      : 'Không giới hạn'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Tiêu thụ hôm nay / tháng:</span>
+                <span className="mono text-slate-200">
+                  ${(orStatus.data.keyInfo?.usageDaily ?? 0).toFixed(4)} / ${(orStatus.data.keyInfo?.usageMonthly ?? 0).toFixed(4)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Model :free sẵn sàng:</span>
+                <Badge tone="green">{orStatus.data.freeModelsCount} models</Badge>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-800 bg-black/30 p-3 text-xs text-slate-400">
+              Kết nối OpenRouter API Key để xem số dư realtime, chi phí từng request USD và mở kho 200+ model (có lọc `:free`).
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button size="xs" variant="soft" className="flex-1" onClick={() => onSwitchTab('providers')}>
+              {orConfigured ? 'Quản lý Upstreams' : 'Kết nối OpenRouter'}
+            </Button>
+            <Button size="xs" variant="primary" className="flex-1" onClick={() => onSwitchTab('connect')}>
+              Combos ({gateway.combos?.length ?? 0})
+            </Button>
           </div>
         </div>
       </div>
@@ -4397,6 +4651,9 @@ export default function AiGateway() {
             >
               + Cấp API Key mới
             </Button>
+            <Link to="/integrations">
+              <Button icon={BrainCircuit} variant="soft" size="sm">API & MCP</Button>
+            </Link>
             <Link to="/apps">
               <Button icon={Play} variant="ghost" size="sm">Cài AI Agent (App Store)</Button>
             </Link>
@@ -4434,12 +4691,14 @@ export default function AiGateway() {
           gateway={gateway}
           saveGateway={saveGateway}
           providers={providers.data}
+          models={allModels.data ?? []}
           keys={keysApi.data ?? []}
           onOpenCreateKey={() => {
             setTab('apikeys');
             setCreateKeyModalOpen(true);
           }}
           onSwitchToKeysTab={() => setTab('apikeys')}
+          onSwitchTab={setTab}
         />
       )}
       {tab === 'connect' && (

@@ -1,6 +1,6 @@
 {
   "name": "zenpanel-dashboard",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "private": true,
   "description": "ZenPanel Dashboard - Giao diện Jupiter Style + Dark Glassmorphism",
   "type": "module",

@@ -9,6 +9,38 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.11.0',
+    date: '2026-11-29',
+    highlights: [
+      {
+        title: '🔀 AI Gateway: Giao diện 9Router Pipeline & OpenRouter Hub',
+        items: [
+          'Sơ đồ Smart Routing trực quan: Request → RTK → Tier 1 → Tier 2 → Tier 3 kèm nút 1-click gán nhanh Tier 3 (:free) khi chưa cấu hình lưới an toàn.',
+          'Thanh sức khỏe Upstreams & thẻ OpenRouter Hub hiển thị số dư Credits, chi phí và trạng thái key ngay tại Tổng quan.',
+        ],
+      },
+      {
+        title: '📚 Models Explorer phong cách OpenRouter (Card & Table)',
+        items: [
+          'Chuyển đổi chế độ xem Card hoặc Bảng so sánh giá prompt/completion, context window và capability.',
+          'Bộ lọc nhanh :free và ≥128K kèm nút 1-click gán Tier 1/2/3 và Test model trực tiếp.',
+        ],
+      },
+      {
+        title: '🧩 MCP Studio (Tools, Resources & Prompts)',
+        items: [
+          'Nâng cấp MCP Inspector thành 3 tab: Tools (lọc danh mục + test JSON), Resources (đọc trực tiếp zenpanel:// qua POST /api/mcp/resource) và Prompts kèm liên kết nhanh giữa AI Gateway và API & MCP.',
+        ],
+      },
+      {
+        title: '📦 App Store: Bổ sung 4 ứng dụng mới',
+        items: [
+          'Thêm 9Router (port 20128), Crawl4AI (port 11235), Beszel (port 8090) và PocketBase (port 8091) kèm hướng dẫn cài đặt và tự động điền biến môi trường AI sẵn có.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.10.1',
     date: '2026-11-29',
     highlights: [

@@ -450,7 +450,7 @@ export class McpService {
     };
   }
 
-  /** Route nội bộ cho UI ZenPanel để xem catalog & test tool trực tiếp */
+  /** Route nội bộ cho UI ZenPanel để xem catalog, test tool & đọc resource trực tiếp */
   registerPanelRoutes(secured: FastifyInstance): void {
     secured.get('/api/mcp/tools', async () => this.catalog());
     secured.post('/api/mcp/test', async (req) => {
@@ -460,6 +460,14 @@ export class McpService {
       const started = Date.now();
       const data = await tool.run(body.args ?? {}, { name: 'ZenPanel Tester', scope: 'full', ip: clientIp(req) });
       return { ok: true, ms: Date.now() - started, data };
+    });
+    secured.post('/api/mcp/resource', async (req) => {
+      const uri = String(((req.body ?? {}) as { uri?: string }).uri ?? '');
+      const res = this.resources.find((r) => r.uri === uri);
+      if (!res) throw new Error(`Không tìm thấy resource "${uri}"`);
+      const started = Date.now();
+      const data = await res.read();
+      return { ok: true, ms: Date.now() - started, uri: res.uri, data };
     });
   }
 

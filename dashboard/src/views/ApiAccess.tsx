@@ -1,6 +1,7 @@
 // ZenPanel - Kết nối API & MCP: tạo API token (chỉ đọc / đầy đủ) và hướng dẫn nối Claude, Cursor, n8n... với VPS
 import { useState } from 'react';
-import { AlertTriangle, BrainCircuit, Check, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Link } from 'react-router';
+import { AlertTriangle, BrainCircuit, Check, Copy, KeyRound, Plus, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { useFeedback } from '../components/feedback';
 import { Badge, Button, Card, CopyButton, EmptyState, ErrorBox, Field, IconButton, Modal, PageHeader, Select, Spinner, cn, td, th, tr } from '../components/ui';
 import { del, post } from '../lib/api';
@@ -87,7 +88,14 @@ export default function ApiAccess() {
         title="Kết nối API & MCP"
         description="Điều khiển VPS từ Claude, Cursor, n8n hoặc script của bạn bằng API token, không cần đưa mật khẩu panel"
         icon={BrainCircuit}
-        actions={<Button variant="primary" icon={Plus} onClick={() => setCreating({ name: '', scope: 'read', expiry: 'd30', customDays: '14', customDate: '' })}>Tạo token</Button>}
+        actions={
+          <div className="flex items-center gap-2">
+            <Link to="/ai">
+              <Button variant="soft" icon={Sparkles}>AI Gateway (9Router)</Button>
+            </Link>
+            <Button variant="primary" icon={Plus} onClick={() => setCreating({ name: '', scope: 'read', expiry: 'd30', customDays: '14', customDate: '' })}>Tạo token</Button>
+          </div>
+        }
       />
 
       <div className="space-y-4">

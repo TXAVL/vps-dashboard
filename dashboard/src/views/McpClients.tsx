@@ -221,13 +221,17 @@ const CAT_LABEL: Record<string, string> = { system: 'Hệ thống', procs: 'Bot 
 
 export function McpInspector() {
   const catalog = useApi<McpCatalog>('/api/mcp/tools');
+  const [studioTab, setStudioTab] = useState<'tools' | 'resources' | 'prompts'>('tools');
+  const [catFilter, setCatFilter] = useState<string>('all');
   const [selected, setSelected] = useState('list_procs');
   const [argsText, setArgsText] = useState('{}');
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; ms: number; data: unknown } | null>(null);
+  const [resPreview, setResPreview] = useState<{ uri: string; ms: number; data: unknown } | null>(null);
   const { toast } = useFeedback();
 
-  const currentTool = catalog.data?.tools.find((t) => t.name === selected) ?? catalog.data?.tools[0];
+  const tools = (catalog.data?.tools ?? []).filter((t) => catFilter === 'all' || t.category === catFilter);
+  const currentTool = tools.find((t) => t.name === selected) ?? tools[0];
 
   const runTest = async () => {
     if (!currentTool) return;
@@ -249,82 +253,177 @@ export function McpInspector() {
     }
   };
 
+  const readResource = async (uri: string) => {
+    setRunning(true);
+    try {
+      const res = await post<{ ok: boolean; ms: number; uri: string; data: unknown }>('/api/mcp/resource', { uri });
+      setResPreview({ uri: res.uri, ms: res.ms, data: res.data });
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setRunning(false);
+    }
+  };
+
   return (
     <Card
-      title={`Danh mục & Kiểm thử MCP (${catalog.data?.tools.length ?? 0} tools · ${catalog.data?.resources.length ?? 0} resources · ${catalog.data?.prompts.length ?? 0} prompts)`}
+      title={`MCP Studio · Protocol ${catalog.data?.protocol ?? '2025-03-26'}`}
       icon={Wrench}
       actions={
-        <Link to="/ai" className="text-xs font-semibold text-zen-blue hover:underline">
-          Mở AI Gateway →
-        </Link>
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-lg bg-slate-900 p-0.5 border border-slate-800 text-xs">
+            {[
+              { id: 'tools', label: `Tools (${catalog.data?.tools.length ?? 0})` },
+              { id: 'resources', label: `Resources (${catalog.data?.resources.length ?? 0})` },
+              { id: 'prompts', label: `Prompts (${catalog.data?.prompts.length ?? 0})` },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setStudioTab(t.id as typeof studioTab)}
+                className={cn('rounded-md px-2.5 py-1 font-semibold transition', studioTab === t.id ? 'bg-zen-blue text-white' : 'text-slate-400 hover:text-white')}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <Link to="/ai" className="text-xs font-semibold text-zen-blue hover:underline">
+            AI Gateway →
+          </Link>
+        </div>
       }
     >
       {catalog.error ? (
         <ErrorBox message={catalog.error} onRetry={catalog.reload} />
       ) : !catalog.data ? (
         <Spinner />
-      ) : (
-        <div className="grid gap-4 xl:grid-cols-[1.1fr_1fr]">
-          <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
-            {catalog.data.tools.map((t) => (
+      ) : studioTab === 'tools' ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {['all', 'system', 'procs', 'docker', 'ai', 'ops'].map((cat) => (
               <button
-                key={t.name}
+                key={cat}
                 type="button"
-                onClick={() => {
-                  setSelected(t.name);
-                  setArgsText('{}');
-                  setResult(null);
-                }}
+                onClick={() => setCatFilter(cat)}
                 className={cn(
-                  'w-full rounded-xl border p-2.5 text-left transition',
-                  currentTool?.name === t.name
-                    ? 'border-zen-blue bg-zen-blue/10'
-                    : 'border-slate-800 bg-ink-950/50 hover:border-slate-700',
+                  'rounded-lg border px-2.5 py-1 text-xs font-semibold transition',
+                  catFilter === cat ? 'border-zen-blue bg-zen-blue/15 text-white' : 'border-slate-800 text-slate-400 hover:text-white',
                 )}
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="mono text-xs font-bold text-white">{t.name}</span>
-                  <Badge tone="slate">{CAT_LABEL[t.category] ?? t.category}</Badge>
-                  <Badge tone={t.write ? 'amber' : 'green'}>{t.write ? 'Thay đổi' : 'Chỉ đọc'}</Badge>
-                </div>
-                <p className="mt-1 text-xs text-slate-400">{t.description}</p>
+                {cat === 'all' ? `Tất cả (${catalog.data?.tools.length ?? 0})` : CAT_LABEL[cat] ?? cat}
               </button>
             ))}
           </div>
-          <div className="space-y-3 rounded-2xl border border-slate-800 bg-ink-950/60 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="mono text-sm font-bold text-white">{currentTool?.name}</div>
-                <div className="text-xs text-slate-400">{currentTool?.description}</div>
-              </div>
-              <Button size="sm" variant="primary" icon={Play} loading={running} onClick={() => void runTest()}>
-                Chạy thử
-              </Button>
+          <div className="grid gap-4 xl:grid-cols-[1.1fr_1fr]">
+            <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+              {tools.map((t) => (
+                <button
+                  key={t.name}
+                  type="button"
+                  onClick={() => {
+                    setSelected(t.name);
+                    setArgsText('{}');
+                    setResult(null);
+                  }}
+                  className={cn(
+                    'w-full rounded-xl border p-2.5 text-left transition',
+                    currentTool?.name === t.name
+                      ? 'border-zen-blue bg-zen-blue/10'
+                      : 'border-slate-800 bg-ink-950/50 hover:border-slate-700',
+                  )}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="mono text-xs font-bold text-white">{t.name}</span>
+                    <Badge tone="slate">{CAT_LABEL[t.category] ?? t.category}</Badge>
+                    <Badge tone={t.write ? 'amber' : 'green'}>{t.write ? 'Thay đổi' : 'Chỉ đọc'}</Badge>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400">{t.description}</p>
+                </button>
+              ))}
             </div>
-            <div>
-              <div className="mb-1 text-xs font-semibold text-slate-400">Arguments (JSON)</div>
-              <textarea
-                className="input mono h-20 text-xs"
-                value={argsText}
-                onChange={(e) => setArgsText(e.target.value)}
-                placeholder="{}"
-              />
-            </div>
-            {result && (
-              <div>
-                <div className="mb-1 flex items-center justify-between text-xs text-slate-400">
-                  <span>Kết quả ({result.ms} ms)</span>
-                  <CopyButton value={typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2)} />
+            <div className="space-y-3 rounded-2xl border border-slate-800 bg-ink-950/60 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="mono text-sm font-bold text-white">{currentTool?.name}</div>
+                  <div className="text-xs text-slate-400">{currentTool?.description}</div>
                 </div>
-                <pre className="mono max-h-56 overflow-auto whitespace-pre-wrap rounded-xl bg-black/50 p-3 text-[11px] text-emerald-200">
-                  {typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2)}
-                </pre>
+                <Button size="sm" variant="primary" icon={Play} loading={running} onClick={() => void runTest()}>
+                  Chạy thử
+                </Button>
               </div>
-            )}
-            <div className="border-t border-slate-800 pt-2 text-[11px] text-slate-500">
-              Resources: {catalog.data.resources.map((r) => r.uri).join(' · ')}
+              <div>
+                <div className="mb-1 text-xs font-semibold text-slate-400">Arguments (JSON)</div>
+                <textarea
+                  className="input mono h-20 text-xs"
+                  value={argsText}
+                  onChange={(e) => setArgsText(e.target.value)}
+                  placeholder="{}"
+                />
+              </div>
+              {result && (
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-xs text-slate-400">
+                    <span>Kết quả ({result.ms} ms)</span>
+                    <CopyButton value={typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2)} />
+                  </div>
+                  <pre className="mono max-h-56 overflow-auto whitespace-pre-wrap rounded-xl bg-black/50 p-3 text-[11px] text-emerald-200">
+                    {typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2)}
+                  </pre>
+                </div>
+              )}
             </div>
           </div>
+        </div>
+      ) : studioTab === 'resources' ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-2">
+            {catalog.data.resources.map((r) => (
+              <div key={r.uri} className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-ink-950/50 p-3">
+                <div className="min-w-0">
+                  <div className="mono text-xs font-bold text-emerald-300">{r.uri}</div>
+                  <div className="text-xs font-semibold text-white">{r.name}</div>
+                  <div className="text-xs text-slate-400">{r.description}</div>
+                </div>
+                <Button size="xs" variant="soft" icon={Play} loading={running} onClick={() => void readResource(r.uri)}>
+                  Đọc thử
+                </Button>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-black/40 p-3">
+            {resPreview ? (
+              <>
+                <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
+                  <span className="mono text-emerald-300">{resPreview.uri} ({resPreview.ms} ms)</span>
+                  <CopyButton value={JSON.stringify(resPreview.data, null, 2)} />
+                </div>
+                <pre className="mono max-h-64 overflow-auto whitespace-pre-wrap text-[11px] text-slate-200">
+                  {JSON.stringify(resPreview.data, null, 2)}
+                </pre>
+              </>
+            ) : (
+              <div className="flex h-full min-h-[160px] items-center justify-center text-xs text-slate-500">
+                Chọn 1 Resource bên trái để xem dữ liệu JSON trực tiếp.
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-3">
+          {catalog.data.prompts.map((p) => (
+            <div key={p.name} className="flex flex-col justify-between gap-2 rounded-xl border border-slate-800 bg-ink-950/50 p-3.5">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="mono text-xs font-bold text-purple-300">{p.name}</span>
+                  <CopyButton value={`/${p.name}`} />
+                </div>
+                <p className="mt-1 text-xs text-slate-300">{p.description}</p>
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {p.arguments.length ? `Tham số: ${p.arguments.map((a) => a.name).join(', ')}` : 'Không cần tham số'}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </Card>
