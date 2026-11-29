@@ -7,7 +7,8 @@ import { verifyApiTokenForMcp, type TokenScope } from '../core/apitokens.js';
 import type { MetricsCollector } from '../core/metrics.js';
 import { clientIp } from '../core/auth.js';
 import { addMcpLog } from '../core/mcplog.js';
-import { isServiceName } from '../core/validate.js';
+import { readJson, writeJson } from '../core/store.js';
+import { badRequest, isServiceName } from '../core/validate.js';
 import type { AiService } from './ai.service.js';
 import type { AiGatewayService } from './aigateway.service.js';
 import type { AuditService } from './audit.service.js';
@@ -21,7 +22,9 @@ import type { TaskService } from './task.service.js';
 
 type Json = Record<string, unknown>;
 interface Caller {
+  tokenId?: string;
   client?: string;
+  country?: string | null;
   name: string;
   scope: TokenScope;
   ip: string;
@@ -34,8 +37,17 @@ interface Tool {
   inputSchema: Json;
   /** true = thay đổi hệ thống, cần token quyền Đầy đủ */
   write?: boolean;
+  /** true = quyền cốt lõi bắt buộc, không thể tắt trên UI */
+  required?: boolean;
+  requiredReason?: string;
   run: (args: Json, caller: Caller) => Promise<unknown>;
 }
+
+interface McpPolicy {
+  disabledTools: string[];
+}
+
+const POLICY_FILE = 'mcp-policy.json';
 
 interface ResourceDef {
   uri: string;
@@ -60,6 +72,9 @@ export class McpService {
   private tools: Tool[];
   private resources: ResourceDef[];
   private prompts: PromptDef[];
+  private disabledTools = new Set<string>();
+  /** Lưu tên client thật từ MCP initialize.clientInfo (vd Antigravity, Claude Code, Cursor) theo tokenId:ip */
+  private clientInfoCache = new Map<string, string>();
 
   constructor(
     private readonly deps: {
@@ -91,6 +106,8 @@ export class McpService {
       {
         name: 'get_system_status',
         category: 'system',
+        required: true,
+        requiredReason: 'Quyền cốt lõi để AI nhận diện VPS, kiểm tra sức khoẻ và phiên bản ZenPanel — không thể tắt.',
         description: 'Tổng quan VPS: hệ điều hành, CPU, RAM, ổ đĩa, mạng, thời gian chạy.',
         inputSchema: obj({}),
         run: async () => {
@@ -109,6 +126,8 @@ export class McpService {
       {
         name: 'list_services',
         category: 'system',
+        required: true,
+        requiredReason: 'Quyền cốt lõi để kiểm tra trạng thái dịch vụ hệ thống — không thể tắt.',
         description: 'Danh sách dịch vụ hệ thống (systemd / Windows Services) kèm trạng thái và RAM. Lọc theo tên hoặc trạng thái.',
         inputSchema: obj({ search: str('Từ khoá trong tên dịch vụ'), state: str('Lọc trạng thái', { enum: ['running', 'stopped', 'failed'] }), limit: { type: 'integer', description: 'Tối đa (mặc định 50)' } }),
         run: async (a) => {
@@ -135,6 +154,8 @@ export class McpService {
       {
         name: 'list_procs',
         category: 'procs',
+        required: true,
+        requiredReason: 'Quyền cốt lõi để liệt kê các ứng dụng chạy nền (bot/worker) — không thể tắt.',
         description: 'Danh sách ứng dụng chạy nền (bots / workers) trong ZenPanel Process Manager kèm PID, uptime, restarts, CPU/RAM.',
         inputSchema: obj({}),
         run: async () =>
@@ -438,21 +459,69 @@ export class McpService {
         render: () => 'Gọi ai_gateway_status và ai_list_models(freeOnly=true, limit=30) để kiểm tra credit OpenRouter, tỉ lệ lỗi trong ai_gateway_logs và đề xuất cấu hình Tier 1 / Tier 2 / Tier 3 tối ưu chi phí.',
       },
     ];
+    this.loadPolicy();
+  }
+
+  private loadPolicy(): void {
+    const saved = readJson<McpPolicy>(POLICY_FILE, { disabledTools: [] });
+    const requiredSet = new Set(this.tools.filter((t) => t.required).map((t) => t.name));
+    this.disabledTools = new Set((saved.disabledTools ?? []).filter((n) => !requiredSet.has(n)));
+  }
+
+  private savePolicy(): void {
+    writeJson(POLICY_FILE, { disabledTools: Array.from(this.disabledTools) });
+  }
+
+  isToolEnabled(name: string): boolean {
+    const t = this.tools.find((x) => x.name === name);
+    if (!t) return false;
+    if (t.required) return true;
+    return !this.disabledTools.has(name);
   }
 
   /** Danh sách metadata công cụ / tài nguyên / prompt cho dashboard */
   catalog() {
     return {
       protocol: PROTOCOL,
-      tools: this.tools.map((t) => ({ name: t.name, category: t.category, description: t.description, write: Boolean(t.write), inputSchema: t.inputSchema })),
+      tools: this.tools.map((t) => ({
+        name: t.name,
+        category: t.category,
+        description: t.description,
+        write: Boolean(t.write),
+        required: Boolean(t.required),
+        requiredReason: t.requiredReason ?? null,
+        enabled: t.required ? true : !this.disabledTools.has(t.name),
+        inputSchema: t.inputSchema,
+      })),
       resources: this.resources.map((r) => ({ uri: r.uri, name: r.name, description: r.description, mimeType: r.mimeType })),
       prompts: this.prompts.map((p) => ({ name: p.name, description: p.description, arguments: p.arguments ?? [] })),
     };
   }
 
-  /** Route nội bộ cho UI ZenPanel để xem catalog, test tool & đọc resource trực tiếp */
+  /** Route nội bộ cho UI ZenPanel để xem catalog, bật/tắt quyền, test tool & đọc resource trực tiếp */
   registerPanelRoutes(secured: FastifyInstance): void {
     secured.get('/api/mcp/tools', async () => this.catalog());
+    secured.put('/api/mcp/policy', async (req) => {
+      const body = (req.body ?? {}) as { tool?: string; enabled?: boolean; disabledTools?: string[] };
+      if (typeof body.tool === 'string' && typeof body.enabled === 'boolean') {
+        const tool = this.tools.find((t) => t.name === body.tool);
+        if (!tool) throw badRequest(`Không tìm thấy công cụ "${body.tool}"`);
+        if (tool.required && !body.enabled) {
+          throw badRequest(tool.requiredReason ?? `Quyền "${tool.name}" là bắt buộc, không thể tắt.`);
+        }
+        if (body.enabled) this.disabledTools.delete(tool.name);
+        else this.disabledTools.add(tool.name);
+        this.savePolicy();
+      } else if (Array.isArray(body.disabledTools)) {
+        const requiredSet = new Set(this.tools.filter((t) => t.required).map((t) => t.name));
+        const validSet = new Set(this.tools.map((t) => t.name));
+        this.disabledTools = new Set(body.disabledTools.filter((n) => validSet.has(n) && !requiredSet.has(n)));
+        this.savePolicy();
+      } else {
+        throw badRequest('Thiếu tool/enabled hoặc disabledTools');
+      }
+      return this.catalog();
+    });
     secured.post('/api/mcp/test', async (req) => {
       const body = (req.body ?? {}) as { tool?: string; args?: Json };
       const tool = this.tools.find((t) => t.name === body.tool);
@@ -476,13 +545,25 @@ export class McpService {
     const handler = async (req: { headers: Record<string, unknown>; ip: string; body: unknown }, reply: { code: (n: number) => { send: (b?: unknown) => unknown }; header: (k: string, v: string) => unknown }) => {
       const auth = String(req.headers.authorization ?? '');
       const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : String(req.headers['x-api-key'] ?? '');
-      const who = verifyApiTokenForMcp(token, clientIp(req as never));
+      const ip = clientIp(req as never);
+      const cfCountry = typeof req.headers['cf-ipcountry'] === 'string' ? req.headers['cf-ipcountry'] : null;
+      const ua = String(req.headers['user-agent'] ?? '').slice(0, 80);
+      const who = verifyApiTokenForMcp(token, ip);
       if ('error' in who) {
-        addMcpLog({ token: '(không hợp lệ)', ip: clientIp(req as never), client: String(req.headers['user-agent'] ?? '').slice(0, 80), method: 'auth', tool: null, args: null, ok: false, error: who.error, ms: 0 });
+        addMcpLog({ token: '(không hợp lệ)', tokenId: null, ip, country: cfCountry, client: ua, method: 'auth', tool: null, args: null, ok: false, error: who.error, ms: 0 });
         reply.header('WWW-Authenticate', 'Bearer realm="zenpanel-mcp"');
         return reply.code(401).send({ jsonrpc: '2.0', id: null, error: { code: -32001, message: who.error } });
       }
-      const caller: Caller = { name: who.name, scope: who.scope, ip: clientIp(req as never), client: String(req.headers['user-agent'] ?? '').slice(0, 80) };
+      const cacheKey = `${who.id}:${ip}`;
+      const knownClient = this.clientInfoCache.get(cacheKey);
+      const caller: Caller = {
+        tokenId: who.id,
+        name: who.name,
+        scope: who.scope,
+        ip,
+        country: cfCountry,
+        client: knownClient ? (ua && !ua.toLowerCase().includes(knownClient.toLowerCase()) ? `${knownClient} (${ua})` : knownClient) : ua,
+      };
       const body = req.body as Json | Json[];
       // Batch hoặc 1 message
       if (Array.isArray(body)) {
@@ -512,7 +593,9 @@ export class McpService {
       const failed = Boolean(r?.error) || Boolean(r?.result?.isError);
       addMcpLog({
         token: caller.name,
+        tokenId: caller.tokenId ?? null,
         ip: caller.ip,
+        country: caller.country ?? null,
         client: caller.client ?? '',
         method,
         tool: method === 'tools/call' ? String(params.name ?? '') : method === 'resources/read' ? String(params.uri ?? '') : method === 'prompts/get' ? String(params.name ?? '') : null,
@@ -534,25 +617,35 @@ export class McpService {
     if (msg.id === undefined && method.startsWith('notifications/')) return null;
 
     switch (method) {
-      case 'initialize':
+      case 'initialize': {
+        const ci = (msg.params as { clientInfo?: { name?: string; version?: string } } | undefined)?.clientInfo;
+        if (ci?.name) {
+          const label = ci.version ? `${ci.name} ${ci.version}` : ci.name;
+          if (caller.tokenId) this.clientInfoCache.set(`${caller.tokenId}:${caller.ip}`, label.slice(0, 80));
+          caller.client = label.slice(0, 80);
+        }
         return ok({
           protocolVersion: PROTOCOL,
-          capabilities: { tools: { listChanged: false }, resources: { listChanged: false }, prompts: { listChanged: false } },
+          capabilities: { tools: { listChanged: true }, resources: { listChanged: false }, prompts: { listChanged: false } },
           serverInfo: { name: 'zenpanel', version: this.deps.version },
           instructions: `ZenPanel ${this.deps.version}: quản trị VPS, bots chạy nền và AI Gateway (9Router/OpenRouter). Token "${caller.name}" có quyền ${caller.scope === 'full' ? 'ĐẦY ĐỦ (có thể thay đổi hệ thống)' : 'CHỈ ĐỌC'}.`,
         });
+      }
       case 'ping':
         return ok({});
       case 'tools/list':
         return ok({
           tools: this.tools
-            .filter((t) => caller.scope === 'full' || !t.write)
+            .filter((t) => this.isToolEnabled(t.name) && (caller.scope === 'full' || !t.write))
             .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
         });
       case 'tools/call': {
         const params = (msg.params ?? {}) as { name?: string; arguments?: Json };
         const tool = this.tools.find((t) => t.name === params.name);
         if (!tool) return fail(-32602, `Không có công cụ "${params.name}"`);
+        if (!this.isToolEnabled(tool.name)) {
+          return ok({ isError: true, content: [{ type: 'text', text: `Công cụ "${tool.name}" đang bị tắt quyền trong ZenPanel → Kết nối API & MCP.` }] });
+        }
         if (tool.write && caller.scope !== 'full') {
           return ok({ isError: true, content: [{ type: 'text', text: `Token "${caller.name}" chỉ có quyền đọc. Tạo token quyền "Đầy đủ" trong ZenPanel → Kết nối API & MCP để dùng ${tool.name}.` }] });
         }

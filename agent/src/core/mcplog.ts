@@ -9,8 +9,12 @@ export interface McpLogEntry {
   id: string;
   at: string;
   token: string;
+  /** ID của API token để có thể thu hồi nhanh ngay từ nhật ký */
+  tokenId?: string | null;
   ip: string;
-  /** User-Agent của client (Claude Code, Cursor, Zed...) */
+  /** Quốc gia từ Cloudflare (nếu đi qua CF Tunnel) */
+  country?: string | null;
+  /** Tên client từ MCP initialize.clientInfo hoặc User-Agent (Antigravity, Claude Code, Cursor...) */
   client: string;
   method: string;
   tool: string | null;

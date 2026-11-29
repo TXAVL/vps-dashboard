@@ -21,19 +21,21 @@ export function TooltipLayer() {
       const text = el.dataset.tip || el.getAttribute('data-zen-title');
       if (!text) return;
       const rect = el.getBoundingClientRect();
-      const placement = rect.top < 56 ? 'bottom' : 'top';
-      const isRightEdge = rect.right > window.innerWidth - 80;
-      const isLeftEdge = rect.left < 80;
+      const placement = rect.top < 72 ? 'bottom' : 'top';
+      const isRightEdge = rect.right > window.innerWidth - 140;
+      const isLeftEdge = rect.left < 140;
 
       let align: 'center' | 'left' | 'right' = 'center';
       let x = rect.left + rect.width / 2;
 
-      if (isRightEdge) {
+      if (isRightEdge && !isLeftEdge) {
         align = 'right';
         x = rect.right;
-      } else if (isLeftEdge) {
+      } else if (isLeftEdge && !isRightEdge) {
         align = 'left';
         x = rect.left;
+      } else {
+        x = Math.min(window.innerWidth - 160, Math.max(160, x));
       }
 
       setTip({
@@ -114,7 +116,7 @@ export function TooltipLayer() {
   return createPortal(
     <div
       role="tooltip"
-      className="pointer-events-none fixed z-[100] w-max max-w-[calc(100vw-2rem)] sm:max-w-xs rounded-lg border border-slate-600/70 bg-ink-900/95 px-2.5 py-1.5 text-xs font-medium text-slate-100 shadow-xl shadow-black/60 backdrop-blur whitespace-pre text-left transition-opacity duration-150 animate-in fade-in"
+      className="pointer-events-none fixed z-[100] w-max max-w-[min(320px,calc(100vw-24px))] rounded-lg border border-slate-600/70 bg-ink-900/95 px-2.5 py-1.5 text-xs font-medium leading-relaxed text-slate-100 shadow-xl shadow-black/60 backdrop-blur whitespace-pre-wrap break-words text-left transition-opacity duration-150 animate-in fade-in"
       style={{
         ...(tip.align === 'right'
           ? { right: `${Math.max(12, window.innerWidth - tip.x)}px` }

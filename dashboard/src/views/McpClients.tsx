@@ -1,10 +1,10 @@
 // ZenPanel - Hướng dẫn + prompt kết nối MCP cho các AI agent / IDE phổ biến, và nhật ký các lần AI gọi MCP
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Play, ScrollText, Sparkles, Terminal, Trash2, Wrench } from 'lucide-react';
+import { Ban, Lock, Play, ScrollText, ShieldOff, Sparkles, Terminal, Trash2, Wrench } from 'lucide-react';
 import { useFeedback } from '../components/feedback';
 import { Badge, Button, Card, CopyButton, EmptyState, ErrorBox, SearchInput, Select, Spinner, cn, td, th, tr } from '../components/ui';
-import { del, post } from '../lib/api';
+import { del, post, put } from '../lib/api';
 import { formatDate, formatRelative } from '../lib/format';
 import { useApi } from '../lib/hooks';
 
@@ -212,7 +212,7 @@ export function McpClients({ origin, token }: { origin: string; token: string })
 
 interface McpCatalog {
   protocol: string;
-  tools: { name: string; category: string; description: string; write: boolean; inputSchema: Record<string, unknown> }[];
+  tools: { name: string; category: string; description: string; write: boolean; required?: boolean; requiredReason?: string | null; enabled?: boolean; inputSchema: Record<string, unknown> }[];
   resources: { uri: string; name: string; description: string; mimeType: string }[];
   prompts: { name: string; description: string; arguments: { name: string; description: string; required?: boolean }[] }[];
 }
@@ -226,12 +226,41 @@ export function McpInspector() {
   const [selected, setSelected] = useState('list_procs');
   const [argsText, setArgsText] = useState('{}');
   const [running, setRunning] = useState(false);
+  const [toggling, setToggling] = useState<string | null>(null);
   const [result, setResult] = useState<{ ok: boolean; ms: number; data: unknown } | null>(null);
   const [resPreview, setResPreview] = useState<{ uri: string; ms: number; data: unknown } | null>(null);
   const { toast } = useFeedback();
 
-  const tools = (catalog.data?.tools ?? []).filter((t) => catFilter === 'all' || t.category === catFilter);
+  const allTools = catalog.data?.tools ?? [];
+  const enabledCount = allTools.filter((t) => t.enabled !== false).length;
+  const tools = allTools.filter((t) => catFilter === 'all' || t.category === catFilter);
   const currentTool = tools.find((t) => t.name === selected) ?? tools[0];
+
+  const toggleTool = async (name: string, nextEnabled: boolean) => {
+    setToggling(name);
+    try {
+      await put('/api/mcp/policy', { tool: name, enabled: nextEnabled });
+      toast(nextEnabled ? `Đã bật quyền ${name}` : `Đã tắt quyền ${name}`, 'success');
+      await catalog.reload();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setToggling(null);
+    }
+  };
+
+  const applyBulkPolicy = async (disabledTools: string[], msg: string) => {
+    setToggling('__bulk__');
+    try {
+      await put('/api/mcp/policy', { disabledTools });
+      toast(msg, 'success');
+      await catalog.reload();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setToggling(null);
+    }
+  };
 
   const runTest = async () => {
     if (!currentTool) return;
@@ -299,47 +328,132 @@ export function McpInspector() {
         <Spinner />
       ) : studioTab === 'tools' ? (
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-1.5">
-            {['all', 'system', 'procs', 'docker', 'ai', 'ops'].map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCatFilter(cat)}
-                className={cn(
-                  'rounded-lg border px-2.5 py-1 text-xs font-semibold transition',
-                  catFilter === cat ? 'border-zen-blue bg-zen-blue/15 text-white' : 'border-slate-800 text-slate-400 hover:text-white',
-                )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {['all', 'system', 'procs', 'docker', 'ai', 'ops'].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCatFilter(cat)}
+                  className={cn(
+                    'rounded-lg border px-2.5 py-1 text-xs font-semibold transition',
+                    catFilter === cat ? 'border-zen-blue bg-zen-blue/15 text-white' : 'border-slate-800 text-slate-400 hover:text-white',
+                  )}
+                >
+                  {cat === 'all' ? `Tất cả (${enabledCount}/${allTools.length} bật)` : CAT_LABEL[cat] ?? cat}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={toggling !== null}
+                onClick={() => void applyBulkPolicy([], 'Đã bật lại toàn bộ công cụ MCP')}
               >
-                {cat === 'all' ? `Tất cả (${catalog.data?.tools.length ?? 0})` : CAT_LABEL[cat] ?? cat}
-              </button>
-            ))}
+                Bật tất cả
+              </Button>
+              <Button
+                size="xs"
+                variant="soft"
+                icon={ShieldOff}
+                disabled={toggling !== null}
+                data-tip="Tắt toàn bộ công cụ có quyền thay đổi hệ thống (chỉ giữ lại các công cụ đọc)"
+                onClick={() =>
+                  void applyBulkPolicy(
+                    allTools.filter((t) => t.write && !t.required).map((t) => t.name),
+                    'Đã tắt toàn bộ quyền thay đổi (chế độ chỉ đọc)',
+                  )
+                }
+              >
+                Tắt quyền ghi
+              </Button>
+            </div>
           </div>
           <div className="grid gap-4 xl:grid-cols-[1.1fr_1fr]">
             <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
-              {tools.map((t) => (
-                <button
-                  key={t.name}
-                  type="button"
-                  onClick={() => {
-                    setSelected(t.name);
-                    setArgsText('{}');
-                    setResult(null);
-                  }}
-                  className={cn(
-                    'w-full rounded-xl border p-2.5 text-left transition',
-                    currentTool?.name === t.name
-                      ? 'border-zen-blue bg-zen-blue/10'
-                      : 'border-slate-800 bg-ink-950/50 hover:border-slate-700',
-                  )}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="mono text-xs font-bold text-white">{t.name}</span>
-                    <Badge tone="slate">{CAT_LABEL[t.category] ?? t.category}</Badge>
-                    <Badge tone={t.write ? 'amber' : 'green'}>{t.write ? 'Thay đổi' : 'Chỉ đọc'}</Badge>
+              {tools.map((t) => {
+                const isEnabled = t.required ? true : t.enabled !== false;
+                return (
+                  <div
+                    key={t.name}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      setSelected(t.name);
+                      setArgsText('{}');
+                      setResult(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelected(t.name);
+                        setArgsText('{}');
+                        setResult(null);
+                      }
+                    }}
+                    className={cn(
+                      'w-full cursor-pointer rounded-xl border p-2.5 text-left transition',
+                      currentTool?.name === t.name
+                        ? 'border-zen-blue bg-zen-blue/10'
+                        : 'border-slate-800 bg-ink-950/50 hover:border-slate-700',
+                      !isEnabled && 'opacity-55',
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mono text-xs font-bold text-white">{t.name}</span>
+                        <Badge tone="slate">{CAT_LABEL[t.category] ?? t.category}</Badge>
+                        <Badge tone={t.write ? 'amber' : 'green'}>{t.write ? 'Thay đổi' : 'Chỉ đọc'}</Badge>
+                        {t.required && (
+                          <span data-tip={t.requiredReason || 'Quyền cốt lõi bắt buộc của hệ thống MCP — không thể tắt.'}>
+                            <Badge tone="blue">
+                              <Lock className="mr-0.5 inline size-2.5" />
+                              Bắt buộc
+                            </Badge>
+                          </span>
+                        )}
+                        {!isEnabled && <Badge tone="red">Đã tắt</Badge>}
+                      </div>
+                      <div
+                        className="shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                        data-tip={
+                          t.required
+                            ? t.requiredReason || 'Quyền bắt buộc của hệ thống MCP — không thể tắt.'
+                            : isEnabled
+                              ? `Nhấn để tắt quyền gọi ${t.name}`
+                              : `Nhấn để bật lại quyền gọi ${t.name}`
+                        }
+                      >
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isEnabled}
+                          disabled={Boolean(t.required) || toggling === t.name}
+                          onClick={() => void toggleTool(t.name, !isEnabled)}
+                          className={cn(
+                            'relative inline-flex h-5 w-9 items-center rounded-full border transition',
+                            t.required
+                              ? 'cursor-not-allowed border-sky-500/40 bg-sky-500/30'
+                              : isEnabled
+                                ? 'border-emerald-500/50 bg-emerald-500/80'
+                                : 'border-slate-700 bg-slate-800',
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'inline-block size-3.5 rounded-full bg-white shadow transition-transform',
+                              isEnabled ? 'translate-x-4' : 'translate-x-0.5',
+                            )}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">{t.description}</p>
                   </div>
-                  <p className="mt-1 text-xs text-slate-400">{t.description}</p>
-                </button>
-              ))}
+                );
+              })}
             </div>
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-ink-950/60 p-4">
               <div className="flex items-center justify-between gap-2">
@@ -430,7 +544,7 @@ export function McpInspector() {
   );
 }
 
-interface McpLog { id: string; at: string; token: string; ip: string; client: string; method: string; tool: string | null; args: string | null; ok: boolean; error: string | null; ms: number }
+interface McpLog { id: string; at: string; token: string; tokenId?: string | null; ip: string; country?: string | null; client: string; method: string; tool: string | null; args: string | null; ok: boolean; error: string | null; ms: number }
 
 export function McpLogs() {
   const logs = useApi<McpLog[]>('/api/mcp/logs?limit=300', 5000);
@@ -473,30 +587,69 @@ export function McpLogs() {
       ) : !logs.data ? (
         <Spinner />
       ) : list.length === 0 ? (
-        <EmptyState icon={ScrollText} title="Chưa có lần gọi MCP nào" description="Khi AI (Claude, Cursor, Codex...) kết nối và gọi công cụ, từng lần gọi sẽ hiện ở đây." />
+        <EmptyState icon={ScrollText} title="Chưa có lần gọi MCP nào" description="Khi AI (Antigravity, Claude, Cursor, Codex...) kết nối và gọi công cụ, từng lần gọi sẽ hiện ở đây." />
       ) : (
         <div className="max-h-[480px] overflow-auto">
-          <table className="w-full min-w-[820px] text-sm">
-            <thead><tr><th className={th}>Thời gian</th><th className={th}>Token / Client</th><th className={th}>Yêu cầu</th><th className={th}>Kết quả</th><th className={cn(th, 'text-right')}>ms</th></tr></thead>
+          <table className="w-full min-w-[860px] text-sm">
+            <thead><tr><th className={th}>Thời gian</th><th className={th}>Token / Client / IP</th><th className={th}>Yêu cầu</th><th className={th}>Kết quả</th><th className={cn(th, 'text-right')}>ms</th><th className={cn(th, 'text-right')}>Thu hồi</th></tr></thead>
             <tbody>
-              {list.map((l) => (
-                <tr key={l.id} className={tr}>
-                  <td className={cn(td, 'whitespace-nowrap text-xs text-slate-400')} data-tip={formatDate(l.at)}>{formatRelative(l.at)}</td>
-                  <td className={td}>
-                    <div className="font-semibold text-slate-100">{l.token}</div>
-                    <div className="mono truncate text-[11px] text-slate-500" data-tip={l.client}>{l.ip}{l.client ? ` · ${l.client}` : ''}</div>
-                  </td>
-                  <td className={td}>
-                    <div className="mono text-xs text-slate-200">{l.tool ?? l.method}</div>
-                    {l.tool && l.args && l.args !== '{}' && <div className="mono max-w-[320px] truncate text-[11px] text-slate-500" data-tip={l.args}>{l.args}</div>}
-                  </td>
-                  <td className={td}>
-                    <Badge tone={l.ok ? 'green' : 'red'}>{l.ok ? 'OK' : 'Lỗi'}</Badge>
-                    {l.error && <div className="mt-0.5 max-w-[280px] truncate text-[11px] text-rose-300" data-tip={l.error}>{l.error}</div>}
-                  </td>
-                  <td className={cn(td, 'mono text-right text-xs text-slate-400')}>{l.ms}</td>
-                </tr>
-              ))}
+              {list.map((l) => {
+                const isIpv6 = l.ip.includes(':');
+                return (
+                  <tr key={l.id} className={tr}>
+                    <td className={cn(td, 'whitespace-nowrap text-xs text-slate-400')} data-tip={formatDate(l.at)}>{formatRelative(l.at)}</td>
+                    <td className={td}>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-100">{l.token}</span>
+                        {l.client && (
+                          <Badge tone="blue" className="max-w-[180px] truncate" >
+                            <span data-tip={`Client gọi MCP: ${l.client}`}>{l.client}</span>
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                        <span className="mono">{l.ip}</span>
+                        {isIpv6 && (
+                          <span
+                            className="rounded border border-slate-700 bg-slate-900 px-1 py-0 text-[10px] text-slate-400"
+                            data-tip="Client đang kết nối bằng IPv6 (Cloudflare Tunnel và mạng ISP hỗ trợ dual-stack sẽ ưu tiên IPv6 — đây là địa chỉ IP thật của máy gọi)."
+                          >
+                            IPv6
+                          </span>
+                        )}
+                        {l.country && <span className="text-[10px] text-slate-500">· {l.country}</span>}
+                      </div>
+                    </td>
+                    <td className={td}>
+                      <div className="mono text-xs text-slate-200">{l.tool ?? l.method}</div>
+                      {l.tool && l.args && l.args !== '{}' && <div className="mono max-w-[300px] truncate text-[11px] text-slate-500" data-tip={l.args}>{l.args}</div>}
+                    </td>
+                    <td className={td}>
+                      <Badge tone={l.ok ? 'green' : 'red'}>{l.ok ? 'OK' : 'Lỗi'}</Badge>
+                      {l.error && <div className="mt-0.5 max-w-[260px] truncate text-[11px] text-rose-300" data-tip={l.error}>{l.error}</div>}
+                    </td>
+                    <td className={cn(td, 'mono text-right text-xs text-slate-400')}>{l.ms}</td>
+                    <td className={cn(td, 'text-right')}>
+                      {l.tokenId ? (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20"
+                          data-tip={`Thu hồi ngay API token "${l.token}" — mọi client dùng token này sẽ bị chặn lập tức`}
+                          onClick={async () => {
+                            if (!(await confirm({ title: `Thu hồi quyền "${l.token}"`, message: 'Token này sẽ bị xoá vĩnh viễn và mọi AI client đang kết nối bằng token này sẽ bị ngắt quyền ngay lập tức.', danger: true, confirmLabel: 'Thu hồi ngay' }))) return;
+                            await run(() => del(`/api/tokens/${l.tokenId}`), `Đã thu hồi token "${l.token}"`);
+                            await logs.reload();
+                          }}
+                        >
+                          <Ban className="size-3" /> Thu hồi
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-600">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
