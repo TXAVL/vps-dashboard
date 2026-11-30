@@ -179,6 +179,16 @@ export function McpClients({ origin, token }: { origin: string; token: string })
   return (
     <Card title="Kết nối cho từng AI / IDE" icon={Terminal}>
       <div className="space-y-4">
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-3">
+          <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-emerald-200">
+            <Wrench className="size-4" /> Auto Setup 1 lệnh (tự cấu hình Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, Antigravity)
+          </div>
+          <p className="mb-2 text-xs text-slate-400">Chạy trên máy bạn (cần Node.js ≥ 18). Script tự phát hiện client đã cài, gộp vào file config hiện có và tạo bản sao <code>.zenpanel.bak</code>.</p>
+          <div className="grid gap-2 lg:grid-cols-2">
+            <Code label="Windows (PowerShell)" code={`irm ${origin}/zen/mcp/setup.mjs -OutFile $env:TEMP\zp-mcp.mjs; node $env:TEMP\zp-mcp.mjs ${url} ${token}`} />
+            <Code label="macOS / Linux" code={`curl -fsSL ${origin}/zen/mcp/setup.mjs -o /tmp/zp-mcp.mjs && node /tmp/zp-mcp.mjs ${url} ${token}`} />
+          </div>
+        </div>
         <div className="flex flex-wrap gap-1.5">
           {CLIENTS.map((c) => (
             <button

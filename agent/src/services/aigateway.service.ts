@@ -207,6 +207,19 @@ function parseModel(full: string): { provider: AiProviderId; model: string } {
   return { provider: provider as AiProviderId, model: full.slice(slash + 1) };
 }
 
+/** Gắn header định tuyến chuẩn (giống OpenRouter/9Router) để client biết model thực sự đã phục vụ */
+function withRouting(res: Response, r: { provider: string; model: string; fallbackFrom: string | null; combo: string | null }): Response {
+  const headers = new Headers(res.headers);
+  headers.delete('content-length');
+  headers.delete('content-encoding');
+  headers.set('X-ZenPanel-Provider', r.provider);
+  headers.set('X-ZenPanel-Model', r.model);
+  if (r.fallbackFrom) headers.set('X-ZenPanel-Fallback-From', r.fallbackFrom);
+  if (r.combo) headers.set('X-ZenPanel-Combo', r.combo);
+  headers.set('Access-Control-Expose-Headers', 'X-ZenPanel-Provider, X-ZenPanel-Model, X-ZenPanel-Fallback-From, X-ZenPanel-Combo');
+  return new Response(res.body, { status: res.status, headers });
+}
+
 export class AiGatewayService {
   private rpm = new Map<string, number[]>();
   private comboCursor = new Map<string, number>();
@@ -1170,6 +1183,8 @@ export class AiGatewayService {
 
           this.record({ ...base, status: res.status, ms: Date.now() - started, error: detailedError });
 
+          // Lỗi do request (400/413/422): đổi model/account cũng vô ích -> trả lỗi ngay như OpenRouter
+          if ([400, 413, 422].includes(res.status)) throw lastError;
           if (retryable && accIdx < accounts.length - 1) {
             rotatedNote = `${account.name} (${account.masked}) bị ${isRateLimit ? '429 Rate Limit' : 'lỗi server'}, tự đổi sang account tiếp theo`;
             continue;
@@ -1180,11 +1195,12 @@ export class AiGatewayService {
         // Thành công! Phục hồi trạng thái hoạt động nếu trước đó tài khoản từng gặp lỗi
         this.ai.markAccountSuccess(provider, account.id);
         providerSucceeded = true;
+        const routing = { provider, model: full, fallbackFrom: candidateIndex > 0 ? primary : null, combo: combo?.name ?? null };
         if (stream) {
           if (provider === 'anthropic') {
-            return this.tapStreamUsage(anthropicStreamToOpenAi(res, model), base, started, provider, model);
+            return withRouting(this.tapStreamUsage(anthropicStreamToOpenAi(res, model), base, started, provider, model), routing);
           }
-          return this.tapStreamUsage(res, base, started, provider, model);
+          return withRouting(this.tapStreamUsage(res, base, started, provider, model), routing);
         }
 
         // Không stream: đọc usage thống kê token & chi phí
@@ -1201,7 +1217,7 @@ export class AiGatewayService {
             completionTokens,
             costUsd: this.ai.estimateCostUsd(provider, model, promptTokens, completionTokens),
           });
-          return new Response(JSON.stringify(openAiJson), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          return withRouting(new Response(JSON.stringify(openAiJson), { status: 200, headers: { 'Content-Type': 'application/json' } }), routing);
         }
 
         const json = (await res.json()) as { usage?: { prompt_tokens?: number; completion_tokens?: number } };
@@ -1215,7 +1231,7 @@ export class AiGatewayService {
           completionTokens,
           costUsd: this.ai.estimateCostUsd(provider, model, promptTokens, completionTokens),
         });
-        return new Response(JSON.stringify(json), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return withRouting(new Response(JSON.stringify(json), { status: 200, headers: { 'Content-Type': 'application/json' } }), routing);
       }
 
       if (providerSucceeded) break;

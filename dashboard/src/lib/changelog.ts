@@ -9,6 +9,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.11.1',
+    date: '2026-11-30',
+    highlights: [
+      {
+        title: '🔀 AI Gateway: định tuyến chuẩn OpenRouter/9Router',
+        items: [
+          'Mọi phản hồi kèm header X-ZenPanel-Provider / X-ZenPanel-Model / X-ZenPanel-Fallback-From / X-ZenPanel-Combo để biết model thực sự đã trả lời.',
+          'Lỗi do request (400/413/422) trả về ngay, không đốt quota thử lần lượt các model dự phòng.',
+        ],
+      },
+      {
+        title: '🧩 MCP Auto Setup 1 lệnh',
+        items: [
+          'Một lệnh PowerShell/Bash tự cấu hình MCP ZenPanel cho Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI và Antigravity (tự backup file config cũ).',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.11.0',
     date: '2026-11-29',
     highlights: [

@@ -19,6 +19,7 @@ import type { LogService } from './logs.service.js';
 import type { ProcessManager } from './procman.service.js';
 import type { SiteService } from './site.service.js';
 import type { TaskService } from './task.service.js';
+import { MCP_SETUP_SCRIPT } from './mcp.setup.js';
 
 type Json = Record<string, unknown>;
 interface Caller {
@@ -573,6 +574,13 @@ export class McpService {
       const result = await this.handle(body, caller);
       return result === null ? reply.code(202).send() : reply.code(200).send(result);
     };
+    // Script MCP Auto Setup (công khai, không chứa bí mật — token truyền khi chạy)
+    const setup = async (_req: unknown, reply: { header: (k: string, v: string) => unknown; send: (b: string) => unknown }) => {
+      reply.header('Content-Type', 'text/javascript; charset=utf-8');
+      reply.header('Cache-Control', 'no-store');
+      return reply.send(MCP_SETUP_SCRIPT);
+    };
+    app.get('/zen/mcp/setup.mjs', setup as never);
     app.post('/mcp', handler as never);
     app.post('/zen/mcp', handler as never);
     const notAllowed = async (_req: unknown, reply: { code: (n: number) => { send: (b?: unknown) => unknown } }) => reply.code(405).send({ error: 'MCP endpoint chỉ nhận POST (Streamable HTTP, không dùng SSE)' });
