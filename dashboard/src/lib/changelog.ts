@@ -9,6 +9,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.11.2',
+    date: '2026-11-30',
+    highlights: [
+      {
+        title: '🧰 Thêm hàng loạt công cụ lập trình AI',
+        items: [
+          'MCP: thêm Antigravity 2.0, GitHub Copilot CLI, OpenCode, Qwen Code, Kiro, Kilo Code, Trae, JetBrains AI/Junie, LM Studio, Amp, Goose.',
+          'Auto Setup MCP 1 lệnh nay tự cấu hình thêm Antigravity IDE/2.0/CLI, Qwen Code, Kiro, LM Studio, Copilot CLI và OpenCode.',
+          'AI Gateway: trình tạo cấu hình có thêm Antigravity IDE/2.0, Gemini CLI, Qwen Code, OpenCode, Crush, Goose, Kilo Code, Copilot (BYOK), Windsurf, Zed, JetBrains AI.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.11.1',
     date: '2026-11-30',
     highlights: [

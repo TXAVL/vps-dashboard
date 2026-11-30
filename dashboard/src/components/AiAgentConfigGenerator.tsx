@@ -17,6 +17,17 @@ export type AgentId =
   | 'claude-code'
   | 'claude-desktop'
   | 'antigravity'
+  | 'antigravity-ide'
+  | 'gemini-cli'
+  | 'qwen-code'
+  | 'opencode'
+  | 'kilo-code'
+  | 'copilot-vscode'
+  | 'windsurf'
+  | 'zed'
+  | 'jetbrains'
+  | 'goose'
+  | 'crush'
   | 'codex'
   | 'cursor'
   | 'cline'
@@ -46,6 +57,17 @@ const AGENTS: AgentMeta[] = [
   { id: 'claude-code', name: 'Claude Code CLI', category: 'CLI', badge: 'Anthropic', protocol: 'Anthropic', desc: 'Autonomous coding agent qua terminal từ Anthropic.' },
   { id: 'claude-desktop', name: 'Claude Desktop', category: 'Desktop', badge: 'MCP Client', protocol: 'MCP', desc: 'Ứng dụng Claude Desktop UI (hỗ trợ công cụ quản trị VPS qua ZenPanel MCP Server).' },
   { id: 'antigravity', name: 'Antigravity CLI', category: 'CLI', badge: 'Universal Agent', protocol: 'Mixed', desc: 'Coding agent thông minh hỗ trợ kết nối cả chuẩn Anthropic và OpenAI API.' },
+  { id: 'antigravity-ide', name: 'Antigravity IDE / 2.0', category: 'IDE', badge: 'Google', protocol: 'Mixed', desc: 'Antigravity IDE & Agent Manager 2.0: thêm model tuỳ chỉnh chuẩn OpenAI trỏ về ZenPanel.' },
+  { id: 'gemini-cli', name: 'Gemini CLI', category: 'CLI', badge: 'Google', protocol: 'OpenAI', desc: 'Gemini CLI trỏ Base URL về ZenPanel, hoặc dùng ZenPanel làm MCP.' },
+  { id: 'qwen-code', name: 'Qwen Code CLI', category: 'CLI', badge: 'Alibaba', protocol: 'OpenAI', desc: 'Coding agent CLI hỗ trợ trực tiếp OPENAI_BASE_URL.' },
+  { id: 'opencode', name: 'OpenCode', category: 'CLI', badge: 'Open Source', protocol: 'OpenAI', desc: 'Coding agent TUI mã nguồn mở, provider OpenAI-compatible trong opencode.json.' },
+  { id: 'crush', name: 'Crush (Charm)', category: 'CLI', badge: 'TUI', protocol: 'OpenAI', desc: 'Coding agent TUI của Charm, provider tuỳ chỉnh trong crush.json.' },
+  { id: 'goose', name: 'Goose', category: 'CLI', badge: 'Block', protocol: 'OpenAI', desc: 'Agent CLI/Desktop của Block, provider OpenAI tuỳ chỉnh.' },
+  { id: 'kilo-code', name: 'Kilo Code (VS Code)', category: 'IDE', badge: 'Extension', protocol: 'OpenAI', desc: 'Extension agent cho VS Code/JetBrains, provider OpenAI Compatible.' },
+  { id: 'copilot-vscode', name: 'GitHub Copilot (VS Code)', category: 'IDE', badge: 'BYOK', protocol: 'OpenAI', desc: 'Copilot Chat → Manage Models → OpenAI Compatible (BYOK).' },
+  { id: 'windsurf', name: 'Windsurf', category: 'IDE', badge: 'MCP', protocol: 'MCP', desc: 'Windsurf chưa cho đổi Base URL model chat, kết nối ZenPanel dạng MCP.' },
+  { id: 'zed', name: 'Zed Editor', category: 'IDE', badge: 'OpenAI Comp.', protocol: 'OpenAI', desc: 'Khai báo language_models.openai_compatible trong settings.json.' },
+  { id: 'jetbrains', name: 'JetBrains AI Assistant', category: 'IDE', badge: 'JetBrains', protocol: 'OpenAI', desc: 'AI Assistant → Third-party providers → OpenAI-compatible.' },
   { id: 'codex', name: 'OpenAI Codex CLI', category: 'CLI', badge: 'OpenAI', protocol: 'OpenAI', desc: 'Công cụ CLI & Pair programming chuẩn OpenAI API.' },
   { id: 'cursor', name: 'Cursor IDE', category: 'IDE', badge: 'OpenAI Comp.', protocol: 'OpenAI', desc: 'AI Code Editor phổ biến nhất thế giới, hỗ trợ override OpenAI Base URL.' },
   { id: 'cline', name: 'Cline (VS Code)', category: 'IDE', badge: 'Extension', protocol: 'Mixed', desc: 'Autonomous coding agent chạy trực tiếp trong Visual Studio Code.' },
@@ -330,6 +352,97 @@ export function AiAgentConfigGenerator({
             },
           ],
         };
+      }
+
+      case 'antigravity-ide':
+      case 'gemini-cli':
+      case 'qwen-code':
+      case 'opencode':
+      case 'crush':
+      case 'goose':
+      case 'kilo-code':
+      case 'copilot-vscode':
+      case 'windsurf':
+      case 'zed':
+      case 'jetbrains': {
+        const m = modelToUse;
+        const env = (vars: [string, string][]) =>
+          vars.map(([k, v]) => (isPwsh ? `$env:${k} = "${v}"` : isCmd ? `set "${k}=${v}"` : `export ${k}="${v}"`)).join('\n');
+        const osName = isWin ? 'Windows' : os === 'macos' ? 'macOS' : 'Linux';
+        const pretty = (v: unknown) => JSON.stringify(v, null, 2);
+        type Step = { step: string; desc: string; code: string; copyLabel: string };
+        const table: Record<string, { title: string; warning?: string; steps: Step[] }> = {
+          'antigravity-ide': {
+            title: 'Cấu hình Antigravity IDE / Antigravity 2.0',
+            warning: 'Model tích hợp sẵn của Antigravity luôn đi qua Google. Để dùng ZenPanel hãy thêm model tuỳ chỉnh chuẩn OpenAI; quản trị VPS thì thêm ZenPanel làm MCP (API & MCP → Auto Setup).',
+            steps: [
+              { step: '1. Thêm model tuỳ chỉnh', desc: 'Settings → Models → Add custom model (OpenAI compatible):', code: `Provider: OpenAI Compatible\nBase URL: ${effectiveBaseUrl}\nAPI Key: ${resolvedKey}\nModel ID: ${m}`, copyLabel: 'Sao chép thông tin model' },
+              { step: '2. Antigravity CLI (agy)', desc: `Dùng chung biến môi trường trong ${activeShell}:`, code: `${env([['OPENAI_BASE_URL', effectiveBaseUrl], ['OPENAI_API_KEY', resolvedKey]])}\nagy`, copyLabel: 'Sao chép lệnh' },
+            ],
+          },
+          'gemini-cli': {
+            title: 'Cấu hình Gemini CLI',
+            warning: 'Nếu Gemini CLI bản của bạn không nhận Base URL tuỳ chỉnh, hãy dùng ZenPanel làm MCP (API & MCP → Auto Setup).',
+            steps: [
+              { step: '1. Biến môi trường', desc: `Trong ${activeShell}:`, code: env([['GOOGLE_GEMINI_BASE_URL', effectiveBaseUrl], ['GEMINI_API_KEY', resolvedKey]]), copyLabel: 'Sao chép biến môi trường' },
+              { step: '2. Chạy', desc: 'Khởi chạy với model đã chọn:', code: `gemini -m ${m}`, copyLabel: 'Sao chép lệnh chạy' },
+            ],
+          },
+          'qwen-code': {
+            title: 'Cấu hình Qwen Code CLI',
+            steps: [
+              { step: '1. Biến môi trường', desc: `Trong ${activeShell}:`, code: env([['OPENAI_BASE_URL', effectiveBaseUrl], ['OPENAI_API_KEY', resolvedKey], ['OPENAI_MODEL', m]]), copyLabel: 'Sao chép biến môi trường' },
+              { step: '2. Chạy', desc: 'Khởi động Qwen Code:', code: 'qwen', copyLabel: 'Sao chép lệnh' },
+            ],
+          },
+          opencode: {
+            title: 'Cấu hình OpenCode',
+            steps: [
+              { step: '1. ~/.config/opencode/opencode.json', desc: 'Provider ZenPanel (OpenAI-compatible):', code: pretty({ $schema: 'https://opencode.ai/config.json', provider: { zenpanel: { npm: '@ai-sdk/openai-compatible', name: 'ZenPanel', options: { baseURL: effectiveBaseUrl, apiKey: resolvedKey }, models: { [m]: { name: m } } } }, model: `zenpanel/${m}` }), copyLabel: 'Sao chép opencode.json' },
+              { step: '2. Chạy', desc: 'Mở OpenCode, đổi model bằng /models:', code: 'opencode', copyLabel: 'Sao chép lệnh' },
+            ],
+          },
+          crush: {
+            title: 'Cấu hình Crush',
+            steps: [
+              { step: '1. ~/.config/crush/crush.json', desc: 'Provider OpenAI-compatible:', code: pretty({ providers: { zenpanel: { type: 'openai', base_url: effectiveBaseUrl, api_key: resolvedKey, models: [{ id: m, name: m, context_window: 128000, default_max_tokens: 8192 }] } } }), copyLabel: 'Sao chép crush.json' },
+              { step: '2. Chạy', desc: 'Khởi động Crush:', code: 'crush', copyLabel: 'Sao chép lệnh' },
+            ],
+          },
+          goose: {
+            title: 'Cấu hình Goose',
+            steps: [
+              { step: '1. Biến môi trường', desc: `Trong ${activeShell}:`, code: env([['GOOSE_PROVIDER', 'openai'], ['OPENAI_HOST', effectiveBaseUrl.replace(/\/v1\/?$/, '')], ['OPENAI_API_KEY', resolvedKey], ['GOOSE_MODEL', m]]), copyLabel: 'Sao chép biến môi trường' },
+              { step: '2. Chạy', desc: 'Mở phiên Goose:', code: 'goose session', copyLabel: 'Sao chép lệnh' },
+            ],
+          },
+          'kilo-code': {
+            title: 'Cấu hình Kilo Code',
+            steps: [{ step: 'Kilo Code Settings → Providers', desc: 'Điền thông tin:', code: `API Provider: OpenAI Compatible\nBase URL: ${effectiveBaseUrl}\nAPI Key: ${resolvedKey}\nModel ID: ${m}`, copyLabel: 'Sao chép cấu hình' }],
+          },
+          'copilot-vscode': {
+            title: 'Cấu hình GitHub Copilot (BYOK)',
+            steps: [{ step: 'settings.json của VS Code', desc: 'Hoặc Copilot Chat → Manage Models → OpenAI Compatible (nhập API key khi được hỏi):', code: pretty({ 'github.copilot.chat.customOAIModels': { [m]: { name: `ZenPanel ${m}`, url: effectiveBaseUrl, toolCalling: true, vision: false, maxInputTokens: 128000, maxOutputTokens: 8192, requiresAPIKey: true } } }), copyLabel: 'Sao chép settings.json' }],
+          },
+          windsurf: {
+            title: 'Kết nối Windsurf (MCP)',
+            warning: 'Windsurf không cho đổi Base URL model chat, nên chỉ kết nối ZenPanel dạng MCP bằng API token ở tab API & MCP (không phải key tzp_).',
+            steps: [{ step: '~/.codeium/windsurf/mcp_config.json', desc: 'Dán rồi bấm Refresh trong Cascade:', code: pretty({ mcpServers: { zenpanel: { serverUrl: `${panelOrigin}/mcp`, headers: { Authorization: 'Bearer <API_TOKEN_MCP>' } } } }), copyLabel: 'Sao chép JSON' }],
+          },
+          zed: {
+            title: 'Cấu hình Zed',
+            steps: [
+              { step: '1. settings.json', desc: 'Provider OpenAI-compatible:', code: pretty({ language_models: { openai_compatible: { ZenPanel: { api_url: effectiveBaseUrl, available_models: [{ name: m, display_name: `ZenPanel ${m}`, max_tokens: 128000 }] } } } }), copyLabel: 'Sao chép settings.json' },
+              { step: '2. API key', desc: 'Agent Panel → Settings → ZenPanel → dán key, hoặc biến môi trường:', code: env([['ZENPANEL_API_KEY', resolvedKey]]), copyLabel: 'Sao chép' },
+            ],
+          },
+          jetbrains: {
+            title: 'Cấu hình JetBrains AI Assistant',
+            steps: [{ step: 'Settings → Tools → AI Assistant → Models', desc: 'Bật Third-party AI providers → OpenAI-compatible:', code: `URL: ${effectiveBaseUrl}\nAPI Key: ${resolvedKey}\nModel: ${m}`, copyLabel: 'Sao chép cấu hình' }],
+          },
+        };
+        const entry = table[agentId];
+        return { title: entry.title, subtitle: `Dành cho ${osName} (${activeShell})`, warning: entry.warning, steps: entry.steps };
       }
 
       case 'cline':

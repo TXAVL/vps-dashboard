@@ -73,7 +73,7 @@ Dùng Codex (cùng tài khoản OpenAI) hoặc các client khác trong danh sác
   },
   {
     id: 'antigravity-ide',
-    name: 'Google Antigravity IDE',
+    name: 'Antigravity IDE',
     where: '~/.gemini/config/mcp_config.json (Agent panel → … → Manage MCP Servers → View raw config)',
     lang: 'json',
     config: (url, t) => json({ mcpServers: { zenpanel: { serverUrl: url, headers: bearer(t) } } }),
@@ -126,6 +126,87 @@ Dùng Codex (cùng tài khoản OpenAI) hoặc các client khác trong danh sác
     where: 'MCP Servers → Configure → cline_mcp_settings.json',
     lang: 'json',
     config: (url, t) => json({ mcpServers: { zenpanel: { type: 'streamableHttp', url, headers: bearer(t), disabled: false } } }),
+  },
+  {
+    id: 'antigravity-2',
+    name: 'Antigravity 2.0',
+    where: '~/.gemini/antigravity/mcp_config.json (Agent Manager → MCP Servers → Manage → View raw config)',
+    lang: 'json',
+    config: (url, t) => json({ mcpServers: { zenpanel: { serverUrl: url, headers: bearer(t) } } }),
+    note: 'Antigravity 2.0 dùng chung file MCP giữa IDE, Agent Manager và CLI (agy). Lệnh Auto Setup phía trên ghi cả 2 vị trí ~/.gemini/antigravity và ~/.gemini/config.',
+  },
+  {
+    id: 'copilot-cli',
+    name: 'GitHub Copilot CLI',
+    where: '~/.copilot/mcp-config.json (hoặc gõ /mcp add trong copilot)',
+    lang: 'json',
+    config: (url, t) => json({ mcpServers: { zenpanel: { type: 'http', url, headers: bearer(t), tools: ['*'] } } }),
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    where: '~/.config/opencode/opencode.json (hoặc opencode.json trong dự án)',
+    lang: 'json',
+    config: (url, t) => json({ $schema: 'https://opencode.ai/config.json', mcp: { zenpanel: { type: 'remote', url, headers: bearer(t), enabled: true } } }),
+  },
+  {
+    id: 'qwen-code',
+    name: 'Qwen Code',
+    where: '~/.qwen/settings.json',
+    lang: 'json',
+    config: (url, t) => json({ mcpServers: { zenpanel: { httpUrl: url, headers: bearer(t) } } }),
+  },
+  {
+    id: 'kiro',
+    name: 'Kiro',
+    where: '~/.kiro/settings/mcp.json (hoặc .kiro/settings/mcp.json trong dự án)',
+    lang: 'json',
+    config: (url, t) => json({ mcpServers: { zenpanel: { url, headers: bearer(t) } } }),
+  },
+  {
+    id: 'kilo-code',
+    name: 'Kilo Code',
+    where: 'Kilo Code → MCP Servers → Edit Global MCP (mcp_settings.json)',
+    lang: 'json',
+    config: (url, t) => json({ mcpServers: { zenpanel: { type: 'streamable-http', url, headers: bearer(t), disabled: false } } }),
+  },
+  {
+    id: 'trae',
+    name: 'Trae IDE',
+    where: 'AI Chat → Settings → MCP → Add → Configure Manually',
+    lang: 'json',
+    config: (url, t) => json({ mcpServers: { zenpanel: { url, headers: bearer(t) } } }),
+  },
+  {
+    id: 'jetbrains',
+    name: 'JetBrains AI Assistant / Junie',
+    where: 'Settings → Tools → AI Assistant → Model Context Protocol (MCP) → Add → As JSON',
+    lang: 'json',
+    config: (url, t) => json({ mcpServers: { zenpanel: { command: 'npx', args: ['-y', 'mcp-remote', url, '--header', `Authorization:Bearer ${t}`] } } }),
+  },
+  {
+    id: 'lmstudio',
+    name: 'LM Studio',
+    where: '~/.lmstudio/mcp.json (Program → Install → Edit mcp.json)',
+    lang: 'json',
+    config: (url, t) => json({ mcpServers: { zenpanel: { url, headers: bearer(t) } } }),
+  },
+  {
+    id: 'amp',
+    name: 'Amp (Sourcegraph)',
+    where: 'settings.json của VS Code hoặc ~/.config/amp/settings.json',
+    lang: 'json',
+    config: (url, t) => json({ 'amp.mcpServers': { zenpanel: { url, headers: bearer(t) } } }),
+  },
+  {
+    id: 'goose',
+    name: 'Goose',
+    where: 'goose configure → Add Extension → Remote Extension (Streamable HTTP)',
+    lang: 'text',
+    config: (url, t) => `Tên: zenpanel
+Endpoint: ${url}
+Header: Authorization = Bearer ${t}
+Timeout: 300`,
   },
   {
     id: 'n8n',
@@ -181,7 +262,7 @@ export function McpClients({ origin, token }: { origin: string; token: string })
       <div className="space-y-4">
         <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-3">
           <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-emerald-200">
-            <Wrench className="size-4" /> Auto Setup 1 lệnh (tự cấu hình Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, Antigravity)
+            <Wrench className="size-4" /> Auto Setup 1 lệnh (Claude Code/Desktop, Cursor, Windsurf, Gemini CLI, Antigravity IDE/2.0/CLI, Qwen Code, Kiro, LM Studio, Copilot CLI, OpenCode)
           </div>
           <p className="mb-2 text-xs text-slate-400">Chạy trên máy bạn (cần Node.js ≥ 18). Script tự phát hiện client đã cài, gộp vào file config hiện có và tạo bản sao <code>.zenpanel.bak</code>.</p>
           <div className="grid gap-2 lg:grid-cols-2">

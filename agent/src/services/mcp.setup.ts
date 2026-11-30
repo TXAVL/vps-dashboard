@@ -31,7 +31,13 @@ const targets = [
   { name: 'Cursor', file: path.join(home, '.cursor', 'mcp.json'), entry: { url, headers: auth } },
   { name: 'Windsurf', file: path.join(home, '.codeium', 'windsurf', 'mcp_config.json'), entry: { serverUrl: url, headers: auth } },
   { name: 'Gemini CLI', file: path.join(home, '.gemini', 'settings.json'), entry: { httpUrl: url, headers: auth } },
-  { name: 'Antigravity', file: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'), entry: { serverUrl: url, headers: auth } },
+  { name: 'Antigravity IDE / 2.0 / CLI', file: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'), entry: { serverUrl: url, headers: auth } },
+  { name: 'Antigravity (config dùng chung)', file: path.join(home, '.gemini', 'config', 'mcp_config.json'), entry: { serverUrl: url, headers: auth } },
+  { name: 'Qwen Code', file: path.join(home, '.qwen', 'settings.json'), entry: { httpUrl: url, headers: auth } },
+  { name: 'Kiro', file: path.join(home, '.kiro', 'settings', 'mcp.json'), entry: { url, headers: auth } },
+  { name: 'LM Studio', file: path.join(home, '.lmstudio', 'mcp.json'), entry: { url, headers: auth } },
+  { name: 'GitHub Copilot CLI', file: path.join(home, '.copilot', 'mcp-config.json'), entry: { type: 'http', url, headers: auth, tools: ['*'] } },
+  { name: 'OpenCode', file: path.join(home, '.config', 'opencode', 'opencode.json'), key: 'mcp', entry: { type: 'remote', url, headers: auth, enabled: true } },
 ];
 
 let done = 0;
@@ -45,7 +51,8 @@ for (const t of targets) {
       if (raw) cfg = JSON.parse(raw);
       fs.copyFileSync(t.file, t.file + '.zenpanel.bak');
     }
-    cfg.mcpServers = { ...(cfg.mcpServers || {}), zenpanel: t.entry };
+    const key = t.key || 'mcpServers';
+    cfg[key] = { ...(cfg[key] || {}), zenpanel: t.entry };
     fs.writeFileSync(t.file, JSON.stringify(cfg, null, 2));
     console.log('  ✔ ' + t.name + ': ' + t.file);
     done++;
