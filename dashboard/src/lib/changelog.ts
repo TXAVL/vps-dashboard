@@ -9,9 +9,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    version: '0.11.2',
+    version: '0.11.1',
     date: '2026-11-30',
     highlights: [
+      {
+        title: '🧪 API Tester: Tests kiểu Postman',
+        items: [
+          'Tab Tests cho từng request: pm.test, pm.expect, pm.response (status, thời gian, headers, json, text), console.log.',
+          'pm.environment.set/unset tự lưu biến vào môi trường đang chọn (ví dụ lấy token từ response login).',
+          'Tab kết quả Tests hiển thị PASS/FAIL, có sẵn 7 mẫu test 1-click.',
+        ],
+      },
+      {
+        title: '⚙️ Tối ưu mã nguồn',
+        items: ['Tách trang AI Gateway (4.500+ dòng) thành 11 module theo tab và API Tester thành các module riêng, tải và bảo trì nhẹ hơn.'],
+      },
       {
         title: '🧰 Thêm hàng loạt công cụ lập trình AI',
         items: [
@@ -20,12 +32,6 @@ export const CHANGELOG: ChangelogEntry[] = [
           'AI Gateway: trình tạo cấu hình có thêm Antigravity IDE/2.0, Gemini CLI, Qwen Code, OpenCode, Crush, Goose, Kilo Code, Copilot (BYOK), Windsurf, Zed, JetBrains AI.',
         ],
       },
-    ],
-  },
-  {
-    version: '0.11.1',
-    date: '2026-11-30',
-    highlights: [
       {
         title: '🔀 AI Gateway: định tuyến chuẩn OpenRouter/9Router',
         items: [

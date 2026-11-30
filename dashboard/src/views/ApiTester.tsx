@@ -1,508 +1,16 @@
 // ZenPanel - API Tester kiểu Postman: request gửi từ chính VPS nên gọi được mọi URL (không vướng CORS)
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
-import {
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Code2,
-  Copy,
-  Download,
-  Eraser,
-  Eye,
-  FilePlus,
-  Folder,
-  FolderPlus,
-  Globe2,
-  History,
-  Maximize2,
-  Minimize2,
-  PanelLeft,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Save,
-  Send,
-  Settings2,
-  Sparkles,
-  Terminal,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Clock, Code2, Copy, Download, Eraser, Eye, FilePlus, Folder, FolderPlus, Globe2, History, Maximize2, Minimize2, PanelLeft, Pencil, Plus, RotateCcw, Save, Send, Settings2, Sparkles, Terminal, Trash2, Upload, X } from 'lucide-react';
 import { useFeedback } from '../components/feedback';
-import { Button, CopyButton, EmptyState, IconButton, Modal, Select, Spinner, cn } from '../components/ui';
+import { Button, CopyButton, EmptyState, IconButton, Select, Spinner, cn } from '../components/ui';
 import { get, getToken, post, put } from '../lib/api';
 import { formatBytes, formatRelative } from '../lib/format';
 import { usePanel } from '../lib/panel';
-
-interface KeyValue {
-  key: string;
-  value: string;
-  enabled: boolean;
-}
-
-interface RequestDef {
-  id: string;
-  name: string;
-  method: string;
-  url: string;
-  params: KeyValue[];
-  headers: KeyValue[];
-  auth: { type: 'none' | 'bearer' | 'basic' | 'apikey'; token?: string; username?: string; password?: string; key?: string; value?: string; in?: 'header' | 'query' };
-  body: { mode: 'none' | 'raw' | 'json' | 'text' | 'urlencoded' | 'form' | 'binary'; rawType?: 'json' | 'text' | 'javascript' | 'html' | 'xml'; raw: string; form: KeyValue[] };
-}
-
-interface Workspace {
-  collections: { id: string; name: string; requests: RequestDef[] }[];
-  environments: { id: string; name: string; vars: KeyValue[] }[];
-  activeEnv: string | null;
-  history: (RequestDef & { at: string; status: number; ms: number })[];
-}
-
-interface SendResult {
-  status: number;
-  statusText: string;
-  ms: number;
-  size: number;
-  headers: [string, string][];
-  body: string;
-  encoding: 'text' | 'base64';
-  truncated: boolean;
-  url: string;
-}
-
-interface OpenTab {
-  key: string;
-  request: RequestDef;
-  /** Vị trí trong collection (để Lưu ghi đè) */
-  source: { collectionId: string; requestId: string } | null;
-  dirty: boolean;
-  response: SendResult | null;
-  error: string | null;
-  sending: boolean;
-}
-
-const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
-const METHOD_COLOR: Record<string, string> = {
-  GET: 'text-emerald-400',
-  POST: 'text-amber-400',
-  PUT: 'text-blue-400',
-  PATCH: 'text-violet-400',
-  DELETE: 'text-red-400',
-  HEAD: 'text-cyan-400',
-  OPTIONS: 'text-pink-400',
-};
-
-const uid = () => Math.random().toString(36).slice(2, 10);
-const blank = (): RequestDef => ({
-  id: uid(),
-  name: 'Request mới',
-  method: 'GET',
-  url: '',
-  params: [],
-  headers: [],
-  auth: { type: 'none' },
-  body: { mode: 'none', rawType: 'json', raw: '', form: [] },
-});
-
-/** Bóc tách lệnh cURL thành đối tượng RequestDef */
-function parseCurl(curlText: string): Partial<RequestDef> | null {
-  const text = curlText.trim();
-  if (!text.toLowerCase().startsWith('curl')) return null;
-
-  let method = 'GET';
-  let url = '';
-  const headers: KeyValue[] = [];
-  let rawBody = '';
-
-  const tokens: string[] = [];
-  const regex = /[^\s"']+|"([^"]*)"|'([^']*)'/g;
-  let match;
-  while ((match = regex.exec(text)) !== null) {
-    tokens.push(match[1] ?? match[2] ?? match[0]);
-  }
-
-  for (let i = 1; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token === '-X' || token === '--request') {
-      method = (tokens[++i] || 'GET').toUpperCase();
-    } else if (token === '-H' || token === '--header') {
-      const hStr = tokens[++i] || '';
-      const colon = hStr.indexOf(':');
-      if (colon > 0) {
-        headers.push({ key: hStr.slice(0, colon).trim(), value: hStr.slice(colon + 1).trim(), enabled: true });
-      }
-    } else if (token === '-d' || token === '--data' || token === '--data-raw' || token === '--data-binary') {
-      rawBody = tokens[++i] || '';
-      if (method === 'GET') method = 'POST';
-    } else if (!token.startsWith('-') && !url && (token.startsWith('http://') || token.startsWith('https://') || token.startsWith('{{'))) {
-      url = token;
-    }
-  }
-
-  const params: KeyValue[] = [];
-  const qIdx = url.indexOf('?');
-  if (qIdx > 0) {
-    const qStr = url.slice(qIdx + 1);
-    for (const pair of qStr.split('&')) {
-      const [k, v] = pair.split('=');
-      if (k) params.push({ key: decodeURIComponent(k), value: decodeURIComponent(v ?? ''), enabled: true });
-    }
-  }
-
-  let bodyMode: RequestDef['body']['mode'] = 'none';
-  let rawType: 'json' | 'text' | 'javascript' | 'html' | 'xml' = 'json';
-  if (rawBody) {
-    bodyMode = 'raw';
-    const isJson = rawBody.trim().startsWith('{') || rawBody.trim().startsWith('[');
-    rawType = isJson ? 'json' : 'text';
-  }
-
-  return {
-    method,
-    url,
-    params,
-    headers,
-    body: {
-      mode: bodyMode,
-      rawType,
-      raw: rawBody,
-      form: [],
-    },
-  };
-}
-
-/** Tách query trong URL thành bảng Params */
-function parseParams(url: string, previous: KeyValue[]): KeyValue[] {
-  const q = url.indexOf('?');
-  const disabled = previous.filter((p) => !p.enabled);
-  if (q < 0) return disabled;
-  const parsed = url
-    .slice(q + 1)
-    .split('&')
-    .filter(Boolean)
-    .map((pair) => {
-      const [k, ...v] = pair.split('=');
-      const decode = (s: string) => {
-        try {
-          return decodeURIComponent(s.replace(/\+/g, ' '));
-        } catch {
-          return s;
-        }
-      };
-      return { key: decode(k), value: decode(v.join('=')), enabled: true };
-    });
-  return [...parsed, ...disabled];
-}
-
-/** Ghép bảng Params (đang bật) vào URL; giữ nguyên {{biến}} không encode */
-function buildUrl(url: string, params: KeyValue[]): string {
-  const base = url.split('?')[0];
-  const enc = (s: string) => (/\{\{.*\}\}/.test(s) ? s : encodeURIComponent(s));
-  const query = params
-    .filter((p) => p.enabled && p.key)
-    .map((p) => `${enc(p.key)}=${enc(p.value)}`)
-    .join('&');
-  return query ? `${base}?${query}` : base;
-}
-
-function substitute(text: string, vars: Record<string, string>): string {
-  return text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (m, name: string) => vars[name] ?? m);
-}
-
-function KeyValueEditor({ rows, onChange, keyPlaceholder = 'Key', valuePlaceholder = 'Value' }: { rows: KeyValue[]; onChange: (rows: KeyValue[]) => void; keyPlaceholder?: string; valuePlaceholder?: string }) {
-  const list = [...rows, { key: '', value: '', enabled: true }];
-  const update = (index: number, patch: Partial<KeyValue>) => {
-    const next = list.map((r, i) => (i === index ? { ...r, ...patch } : r)).filter((r, i) => r.key || r.value || i < list.length - 1);
-    onChange(next.filter((r) => r.key || r.value));
-  };
-  return (
-    <div className="overflow-hidden rounded-xl border border-slate-700/50">
-      <div className="grid grid-cols-[32px_1fr_1fr_32px] border-b border-slate-700/50 bg-ink-950/60 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        <span />
-        <span className="px-2 py-1.5">{keyPlaceholder}</span>
-        <span className="border-l border-slate-700/50 px-2 py-1.5">{valuePlaceholder}</span>
-        <span />
-      </div>
-      {list.map((row, i) => (
-        <div key={i} className="grid grid-cols-[32px_1fr_1fr_32px] items-center border-b border-slate-800 last:border-b-0">
-          <span className="flex justify-center">
-            {i < list.length - 1 && <input type="checkbox" className="accent-zen-blue" checked={row.enabled} onChange={(e) => update(i, { enabled: e.target.checked })} />}
-          </span>
-          <input className="mono min-w-0 bg-transparent px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-600" placeholder={keyPlaceholder} value={row.key} onChange={(e) => update(i, { key: e.target.value })} />
-          <input className="mono min-w-0 border-l border-slate-800 bg-transparent px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-600" placeholder={valuePlaceholder} value={row.value} onChange={(e) => update(i, { value: e.target.value })} />
-          <span className="flex justify-center">
-            {i < list.length - 1 && (
-              <button className="text-slate-600 hover:text-zen-red" onClick={() => onChange(rows.filter((_, j) => j !== i))} aria-label="Xoá dòng">
-                <X className="size-3.5" />
-              </button>
-            )}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function statusTone(status: number) {
-  return status >= 200 && status < 300 ? 'text-emerald-400' : status >= 300 && status < 400 ? 'text-blue-400' : status >= 400 && status < 500 ? 'text-amber-400' : 'text-red-400';
-}
-
-function curlOf(req: RequestDef, vars: Record<string, string>, headers: [string, string][]): string {
-  const url = substitute(buildUrl(req.url, req.params), vars);
-  const parts = [`curl -X ${req.method} '${url}'`];
-  for (const [k, v] of headers) parts.push(`  -H '${k}: ${v.replace(/'/g, "'\\''")}'`);
-  if (req.body.mode === 'json' || req.body.mode === 'text' || req.body.mode === 'raw') {
-    if (req.body.raw) parts.push(`  -d '${substitute(req.body.raw, vars).replace(/'/g, "'\\''")}'`);
-  }
-  if (req.body.mode === 'urlencoded') for (const f of req.body.form.filter((f) => f.enabled)) parts.push(`  --data-urlencode '${f.key}=${substitute(f.value, vars)}'`);
-  if (req.body.mode === 'form') for (const f of req.body.form.filter((f) => f.enabled)) parts.push(`  -F '${f.key}=${substitute(f.value, vars)}'`);
-  return parts.join(' \\\n');
-}
-
-/** Sinh code đa ngôn ngữ chuẩn Postman */
-function generateCodeSnippet(req: RequestDef, lang: string, vars: Record<string, string>, headers: [string, string][]): string {
-  const url = substitute(buildUrl(req.url, req.params), vars);
-  const method = req.method;
-  const bodyRaw = req.body.mode === 'raw' || req.body.mode === 'json' || req.body.mode === 'text'
-    ? substitute(req.body.raw, vars)
-    : '';
-
-  switch (lang) {
-    case 'js-fetch': {
-      const headerObj = Object.fromEntries(headers);
-      const opts: any = { method };
-      if (headers.length > 0) opts.headers = headerObj;
-      if (bodyRaw && method !== 'GET' && method !== 'HEAD') opts.body = bodyRaw;
-      return `// JavaScript (Fetch API)\nconst response = await fetch('${url}', ${JSON.stringify(opts, null, 2)});\nconst data = await response.json();\nconsole.log(data);`;
-    }
-
-    case 'js-axios': {
-      const headerObj = Object.fromEntries(headers);
-      return `// JavaScript (Axios)\nimport axios from 'axios';\n\nconst config = {\n  method: '${method.toLowerCase()}',\n  url: '${url}',\n  headers: ${JSON.stringify(headerObj, null, 2)},\n  ${bodyRaw && method !== 'GET' ? `data: ${bodyRaw.startsWith('{') || bodyRaw.startsWith('[') ? bodyRaw : JSON.stringify(bodyRaw)}` : ''}\n};\n\nconst response = await axios(config);\nconsole.log(response.data);`;
-    }
-
-    case 'node-native': {
-      const headerObj = Object.fromEntries(headers);
-      return `// Node.js (v18+ Native Fetch)\nconst response = await fetch('${url}', {\n  method: '${method}',\n  headers: ${JSON.stringify(headerObj, null, 2)},\n  ${bodyRaw && method !== 'GET' ? `body: JSON.stringify(${bodyRaw})` : ''}\n});\nconst result = await response.json();\nconsole.log(result);`;
-    }
-
-    case 'python': {
-      const headerObj = Object.fromEntries(headers);
-      let py = `import requests\n\nurl = "${url}"\nheaders = ${JSON.stringify(headerObj, null, 4)}\n`;
-      if (bodyRaw && method !== 'GET') {
-        if (bodyRaw.startsWith('{') || bodyRaw.startsWith('[')) {
-          py += `payload = ${bodyRaw}\nresponse = requests.${method.toLowerCase()}(url, headers=headers, json=payload)\n`;
-        } else {
-          py += `payload = """${bodyRaw}"""\nresponse = requests.${method.toLowerCase()}(url, headers=headers, data=payload)\n`;
-        }
-      } else {
-        py += `response = requests.${method.toLowerCase()}(url, headers=headers)\n`;
-      }
-      py += `print(response.status_code)\nprint(response.text)\n`;
-      return py;
-    }
-
-    case 'php': {
-      let php = `<?php\n$curl = curl_init();\n\ncurl_setopt_array($curl, array(\n  CURLOPT_URL => '${url}',\n  CURLOPT_RETURNTRANSFER => true,\n  CURLOPT_CUSTOMREQUEST => '${method}',\n`;
-      if (headers.length > 0) {
-        php += `  CURLOPT_HTTPHEADER => array(\n`;
-        headers.forEach(([k, v]) => {
-          php += `    '${k}: ${v}',\n`;
-        });
-        php += `  ),\n`;
-      }
-      if (bodyRaw && method !== 'GET') {
-        php += `  CURLOPT_POSTFIELDS => '${bodyRaw.replace(/'/g, "\\'")}',\n`;
-      }
-      php += `));\n\n$response = curl_exec($curl);\ncurl_close($curl);\necho $response;\n`;
-      return php;
-    }
-
-    case 'go': {
-      let go = `package main\n\nimport (\n\t"fmt"\n\t"io"\n\t"net/http"\n`;
-      if (bodyRaw && method !== 'GET') go += `\t"strings"\n`;
-      go += `)\n\nfunc main() {\n\turl := "${url}"\n`;
-      if (bodyRaw && method !== 'GET') {
-        go += `\tpayload := strings.NewReader(\`${bodyRaw}\`)\n\treq, err := http.NewRequest("${method}", url, payload)\n`;
-      } else {
-        go += `\treq, err := http.NewRequest("${method}", url, nil)\n`;
-      }
-      go += `\tif err != nil {\n\t\tpanic(err)\n\t}\n\n`;
-      headers.forEach(([k, v]) => {
-        go += `\treq.Header.Add("${k}", "${v}")\n`;
-      });
-      go += `\n\tres, err := http.DefaultClient.Do(req)\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\tdefer res.Body.Close()\n\n\tbody, _ := io.ReadAll(res.Body)\n\tfmt.Println(string(body))\n}\n`;
-      return go;
-    }
-
-    default:
-      return curlOf(req, vars, headers);
-  }
-}
-
-function ImportCurlModal({ open, onClose, onImport }: { open: boolean; onClose: () => void; onImport: (req: RequestDef) => void }) {
-  const [text, setText] = useState('');
-  const [error, setError] = useState<string | null>(null);
-
-  const handleImport = () => {
-    if (!text.trim()) return;
-    const parsed = parseCurl(text);
-    if (!parsed || !parsed.url) {
-      setError('Lệnh cURL không hợp lệ. Vui lòng kiểm tra lại định dạng (ví dụ: curl -X POST https://api.com -H "..." -d "...")');
-      return;
-    }
-    const req: RequestDef = {
-      id: uid(),
-      name: `${parsed.method || 'GET'} ${parsed.url.split('?')[0].split('/').pop() || 'Request'}`,
-      method: parsed.method || 'GET',
-      url: parsed.url,
-      params: parsed.params || [],
-      headers: parsed.headers || [],
-      auth: { type: 'none' },
-      body: parsed.body || { mode: 'none', raw: '', form: [] },
-    };
-    onImport(req);
-    onClose();
-  };
-
-  return (
-    <Modal open={open} onClose={onClose} title="Import lệnh cURL (Kiểu Postman)" size="lg">
-      <div className="space-y-3">
-        <p className="text-xs text-slate-400">
-          Dán lệnh cURL từ trình duyệt, terminal hoặc tài liệu API để tự động trích xuất Method, URL, Headers và Body:
-        </p>
-        <textarea
-          rows={7}
-          className="w-full rounded-xl border border-slate-700/60 bg-ink-950/80 p-3 text-xs mono text-slate-200 placeholder-slate-600 focus:border-zen-blue outline-none"
-          placeholder="curl -X POST 'https://api.example.com/v1/users' \
-  -H 'Content-Type: application/json' \
-  -d '{&quot;name&quot;: &quot;ZenPanel&quot;}'"
-          value={text}
-          onChange={(e) => { setText(e.target.value); setError(null); }}
-        />
-        {error && <p className="text-xs text-red-400 font-semibold">{error}</p>}
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="ghost" onClick={onClose}>Hủy</Button>
-          <Button variant="primary" icon={Plus} onClick={handleImport} disabled={!text.trim()}>
-            Nhập vào Request
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-function QuickEnvModal({ open, onClose, zenVars, activeEnv, envs }: { open: boolean; onClose: () => void; zenVars: KeyValue[]; activeEnv: string | null; envs: Workspace['environments'] }) {
-  const currentEnv = envs.find((e) => e.id === activeEnv);
-  return (
-    <Modal open={open} onClose={onClose} title="Xem nhanh Biến Môi Trường (Environment Quick Look)" size="md">
-      <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
-        <div>
-          <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-400 mb-2">Biến có sẵn của hệ thống ZenPanel</h4>
-          <div className="space-y-1.5 rounded-xl border border-slate-700/60 bg-ink-950/60 p-2.5">
-            {zenVars.map((v) => (
-              <div key={v.key} className="flex items-center justify-between gap-2 text-xs mono">
-                <span className="font-semibold text-amber-300">{`{{${v.key}}}`}</span>
-                <span className="text-slate-400 truncate max-w-[240px]" title={v.value}>{v.key === 'apiKey' ? `${v.value.slice(0, 10)}…` : v.value}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {currentEnv && (
-          <div>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-400 mb-2">Biến môi trường: {currentEnv.name}</h4>
-            {currentEnv.vars.length === 0 ? (
-              <p className="text-xs text-slate-500">Môi trường này chưa có biến tự đặt.</p>
-            ) : (
-              <div className="space-y-1.5 rounded-xl border border-slate-700/60 bg-ink-950/60 p-2.5">
-                {currentEnv.vars.map((v) => (
-                  <div key={v.key} className="flex items-center justify-between gap-2 text-xs mono">
-                    <span className="font-semibold text-indigo-300">{`{{${v.key}}}`}</span>
-                    <span className="text-slate-300 truncate max-w-[240px]" title={v.value}>{v.value}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </Modal>
-  );
-}
-
-function EnvModal({ ws, zenVars, onSave, onClose }: { ws: Workspace; zenVars: KeyValue[]; onSave: (envs: Workspace['environments']) => void; onClose: () => void }) {
-  const [envs, setEnvs] = useState(ws.environments);
-  const [current, setCurrent] = useState(ws.environments[0]?.id ?? null);
-  const env = envs.find((e) => e.id === current);
-  return (
-    <Modal open onClose={onClose} title="Môi trường & biến" size="lg">
-      <div className="grid gap-4 md:grid-cols-[200px_minmax(0,1fr)]">
-        <div className="space-y-1">
-          <div className="rounded-lg bg-zen-blue/10 px-3 py-2 text-xs text-blue-200">ZenPanel AI Gateway (tự động)</div>
-          {envs.map((e) => (
-            <button key={e.id} onClick={() => setCurrent(e.id)} className={cn('block w-full truncate rounded-lg px-3 py-2 text-left text-sm', current === e.id ? 'bg-slate-700/60 text-white' : 'text-slate-400 hover:bg-slate-800')}>
-              {e.name}
-            </button>
-          ))}
-          <Button
-            size="xs"
-            variant="ghost"
-            icon={Plus}
-            onClick={() => {
-              const id = uid();
-              setEnvs([...envs, { id, name: `Môi trường ${envs.length + 1}`, vars: [] }]);
-              setCurrent(id);
-            }}
-          >
-            Thêm môi trường
-          </Button>
-        </div>
-        <div className="space-y-3">
-          <div>
-            <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Biến có sẵn (luôn dùng được)</div>
-            <div className="space-y-1 rounded-xl border border-slate-700/50 bg-ink-950/50 p-2">
-              {zenVars.map((v) => (
-                <div key={v.key} className="mono flex gap-2 truncate text-xs">
-                  <span className="text-amber-300">{`{{${v.key}}}`}</span>
-                  <span className="truncate text-slate-400">{v.key === 'apiKey' ? `${v.value.slice(0, 8)}…` : v.value}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-          {env ? (
-            <>
-              <input className="input" value={env.name} onChange={(e) => setEnvs(envs.map((x) => (x.id === env.id ? { ...x, name: e.target.value } : x)))} />
-              <KeyValueEditor rows={env.vars} onChange={(vars) => setEnvs(envs.map((x) => (x.id === env.id ? { ...x, vars } : x)))} keyPlaceholder="Tên biến" valuePlaceholder="Giá trị" />
-              <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setEnvs(envs.filter((x) => x.id !== env.id))}>
-                Xoá môi trường
-              </Button>
-            </>
-          ) : (
-            <p className="text-sm text-slate-500">Chọn hoặc thêm môi trường.</p>
-          )}
-        </div>
-      </div>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>
-          Huỷ
-        </Button>
-        <Button
-          variant="primary"
-          icon={Save}
-          onClick={() => {
-            onSave(envs);
-            onClose();
-          }}
-        >
-          Lưu
-        </Button>
-      </div>
-    </Modal>
-  );
-}
+import { runTests, TEST_SNIPPETS } from './api-tester/testRunner';
+import type { KeyValue, RequestDef, Workspace, SendResult, OpenTab } from './api-tester/types';
+import { METHODS, METHOD_COLOR, uid, blank, parseParams, buildUrl, substitute, KeyValueEditor, applyEnvChanges, statusTone, generateCodeSnippet } from './api-tester/helpers';
+import { ImportCurlModal, QuickEnvModal, EnvModal } from './api-tester/modals';
 
 export default function ApiTester() {
   const { tunnel } = usePanel();
@@ -512,8 +20,8 @@ export default function ApiTester() {
   const [active, setActive] = useState<string | null>(null);
   const [side, setSide] = useState<'collections' | 'history'>('collections');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [reqTab, setReqTab] = useState<'params' | 'auth' | 'headers' | 'body' | 'code'>('params');
-  const [resTab, setResTab] = useState<'pretty' | 'raw' | 'preview' | 'headers'>('pretty');
+  const [reqTab, setReqTab] = useState<'params' | 'auth' | 'headers' | 'body' | 'tests' | 'code'>('params');
+  const [resTab, setResTab] = useState<'pretty' | 'raw' | 'preview' | 'headers' | 'tests'>('pretty');
   const [envOpen, setEnvOpen] = useState(false);
   const [quickEnvOpen, setQuickEnvOpen] = useState(false);
   const [importCurlOpen, setImportCurlOpen] = useState(false);
@@ -608,11 +116,19 @@ export default function ApiTester() {
         },
         record: req,
       });
-      patchTab(tab.key, { sending: false, response: result });
+      const testRun = req.tests?.trim() ? runTests(req.tests, result, vars) : null;
+      patchTab(tab.key, { sending: false, response: result, testRun });
+      if (testRun) setResTab('tests');
       const fresh = await get<Workspace>('/api/http/workspace');
-      setWs((cur) => (cur ? { ...cur, history: fresh.history } : fresh));
+      setWs((cur) => {
+        const base = cur ? { ...cur, history: fresh.history } : fresh;
+        if (!testRun || (!Object.keys(testRun.envChanges).length && !testRun.envUnsets.length)) return base;
+        const next = applyEnvChanges(base, testRun);
+        void put('/api/http/workspace', next).catch(() => undefined);
+        return next;
+      });
     } catch (err) {
-      patchTab(tab.key, { sending: false, error: (err as Error).message, response: null });
+      patchTab(tab.key, { sending: false, error: (err as Error).message, response: null, testRun: null });
     }
   };
 
@@ -986,6 +502,7 @@ export default function ApiTester() {
                         ['auth', 'Authorization'],
                         ['headers', `Headers${tab.request.headers.length ? ` (${tab.request.headers.length})` : ''}`],
                         ['body', 'Body'],
+                        ['tests', `Tests${tab.request.tests?.trim() ? ' ●' : ''}`],
                         ['code', 'Code'],
                       ] as const
                     ).map(([id, label]) => (
@@ -1204,6 +721,39 @@ export default function ApiTester() {
                       );
                     })()}
 
+                    {/* Tab Tests kiểu Postman */}
+                    {reqTab === 'tests' && (
+                      <div className="flex h-full min-h-[260px] flex-col gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="font-semibold text-slate-400">Mẫu nhanh:</span>
+                          {TEST_SNIPPETS.map((s) => (
+                            <button
+                              key={s.label}
+                              type="button"
+                              onClick={() => editRequest({ tests: `${tab.request.tests?.trim() ? `${tab.request.tests.trimEnd()}\n\n` : ''}${s.code}\n` })}
+                              className="rounded-lg border border-slate-700 bg-ink-950/60 px-2 py-0.5 font-semibold text-slate-300 transition hover:border-zen-blue hover:text-white"
+                            >
+                              + {s.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="min-h-[220px] flex-1 overflow-hidden rounded-xl border border-slate-700/50">
+                          <Editor
+                            height="100%"
+                            width="100%"
+                            theme="vs-dark"
+                            language="javascript"
+                            value={tab.request.tests ?? ''}
+                            onChange={(v) => editRequest({ tests: v ?? '' })}
+                            options={{ fontFamily: "'JetBrains Mono', Consolas, monospace", fontSize: 12, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, tabSize: 2 }}
+                          />
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Chạy sau mỗi lần gửi. Hỗ trợ <code>pm.test</code>, <code>pm.expect</code>, <code>pm.response</code> (code, responseTime, headers, json(), text()), <code>pm.environment.set/get/unset</code> và <code>console.log</code>.
+                        </p>
+                      </div>
+                    )}
+
                     {/* Tab Code Snippets đa ngôn ngữ */}
                     {reqTab === 'code' && (
                       <div className="space-y-3">
@@ -1252,11 +802,20 @@ export default function ApiTester() {
                       </>
                     )}
                     <div className="ml-auto flex items-center gap-1">
-                      {(['pretty', 'raw', 'preview', 'headers'] as const).map((t) => (
-                        <button key={t} onClick={() => setResTab(t)} className={cn('rounded-md px-2 py-0.5 font-semibold', resTab === t ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-white')}>
-                          {t === 'pretty' ? 'Pretty' : t === 'raw' ? 'Raw' : t === 'preview' ? 'Preview' : `Headers${res ? ` (${res.headers.length})` : ''}`}
-                        </button>
-                      ))}
+                      {(['pretty', 'raw', 'preview', 'headers', 'tests'] as const).map((t) => {
+                        const tr = tab?.testRun;
+                        const passed = tr ? tr.results.filter((r) => r.passed).length : 0;
+                        const failed = tr ? tr.results.length - passed + (tr.scriptError ? 1 : 0) : 0;
+                        return (
+                          <button key={t} onClick={() => setResTab(t)} className={cn('rounded-md px-2 py-0.5 font-semibold', resTab === t ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-white')}>
+                            {t === 'pretty' ? 'Pretty' : t === 'raw' ? 'Raw' : t === 'preview' ? 'Preview' : t === 'headers' ? `Headers${res ? ` (${res.headers.length})` : ''}` : (
+                              <>
+                                Tests{tr && <span className={cn('ml-1', failed ? 'text-red-400' : 'text-emerald-400')}>({passed}/{tr.results.length})</span>}
+                              </>
+                            )}
+                          </button>
+                        );
+                      })}
 
                       {res && (
                         <>
@@ -1319,6 +878,35 @@ export default function ApiTester() {
                     ) : !res ? (
                       <div className="flex h-full items-center justify-center p-6 text-sm text-slate-600">
                         Bấm Send (Ctrl+Enter) để xem response.
+                      </div>
+                    ) : resTab === 'tests' ? (
+                      <div className="h-full space-y-1.5 overflow-auto p-3 text-xs">
+                        {!tab?.testRun ? (
+                          <div className="text-slate-500">Chưa có kết quả. Viết script ở tab Tests của request rồi gửi lại.</div>
+                        ) : (
+                          <>
+                            {tab.testRun.scriptError && (
+                              <div className="rounded-xl border border-red-500/40 bg-red-950/30 p-2 text-red-300">Lỗi script: {tab.testRun.scriptError}</div>
+                            )}
+                            {tab.testRun.results.map((r, i) => (
+                              <div key={i} className={cn('flex items-start gap-2 rounded-xl border px-3 py-2', r.passed ? 'border-emerald-500/30 bg-emerald-950/20' : 'border-red-500/30 bg-red-950/20')}>
+                                <span className={cn('mono shrink-0 rounded px-1.5 font-bold', r.passed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300')}>{r.passed ? 'PASS' : 'FAIL'}</span>
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-slate-200">{r.name}</div>
+                                  {r.error && <div className="mono break-all text-red-300/90">{r.error}</div>}
+                                </div>
+                              </div>
+                            ))}
+                            {Object.keys(tab.testRun.envChanges).length > 0 && (
+                              <div className="rounded-xl border border-sky-500/30 bg-sky-950/20 p-2 text-sky-200">
+                                Đã lưu biến: {Object.keys(tab.testRun.envChanges).map((k) => <code key={k} className="mr-1">{k}</code>)}
+                              </div>
+                            )}
+                            {tab.testRun.logs.length > 0 && (
+                              <pre className="mono whitespace-pre-wrap rounded-xl bg-black/40 p-2 text-slate-300">{tab.testRun.logs.join('\n')}</pre>
+                            )}
+                          </>
+                        )}
                       </div>
                     ) : resTab === 'headers' ? (
                       <div className="h-full overflow-auto">

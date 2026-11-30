@@ -26,6 +26,10 @@ function pipe(reply: FastifyReply, res: Response) {
     .header('Access-Control-Allow-Origin', '*')
     .header('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS')
     .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-api-key, *');
+  // Giữ header định tuyến X-ZenPanel-* (model/provider thực sự phục vụ, fallback, combo)
+  res.headers.forEach((value, name) => {
+    if (name.startsWith('x-zenpanel-') || name === 'access-control-expose-headers') reply.header(name, value);
+  });
   return reply.send(res.body ? Readable.fromWeb(res.body as ReadableStream) : '');
 }
 

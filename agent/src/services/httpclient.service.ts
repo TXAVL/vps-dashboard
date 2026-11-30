@@ -23,6 +23,8 @@ export interface RequestDef {
   headers: KeyValue[];
   auth: { type: 'none' | 'bearer' | 'basic' | 'apikey'; token?: string; username?: string; password?: string; key?: string; value?: string; in?: 'header' | 'query' };
   body: { mode: 'none' | 'json' | 'text' | 'raw' | 'urlencoded' | 'form'; rawType?: 'json' | 'text' | 'javascript' | 'html' | 'xml'; raw: string; form: KeyValue[] };
+  /** Script Tests kiểu Postman (chạy ở dashboard) */
+  tests?: string;
 }
 
 export interface Workspace {
