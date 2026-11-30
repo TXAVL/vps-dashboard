@@ -272,7 +272,9 @@ export interface OSAdapter {
   /** Chạy 1 lệnh người dùng bằng shell mặc định (bash -c / powershell -Command) */
   runShell(command: string, opts?: ExecOptions): Promise<ExecResult>;
   /** Chạy lệnh dài hạn (bot, worker...) qua shell của OS, stdout/stderr dạng pipe để ghi log */
-  spawnShell(command: string, opts: { cwd: string; env: NodeJS.ProcessEnv }): ChildProcess;
+  /** logFd: ghi thẳng stdout/stderr vào file để tiến trình sống độc lập khi agent khởi động lại.
+   * Adapter không hỗ trợ (Windows) thì bỏ qua và trả về ChildProcess có pipe stdout/stderr. */
+  spawnShell(command: string, opts: { cwd: string; env: NodeJS.ProcessEnv; logFd?: number }): ChildProcess;
   /** Dừng cả cây tiến trình (shell + các tiến trình con) */
   killTree(pid: number, force: boolean): Promise<void>;
 

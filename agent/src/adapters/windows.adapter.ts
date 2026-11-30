@@ -435,7 +435,9 @@ export class WindowsAdapter implements OSAdapter {
     return exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${command}`], opts);
   }
 
-  spawnShell(command: string, opts: { cwd: string; env: NodeJS.ProcessEnv }) {
+  /** Windows: bỏ qua logFd, luôn dùng pipe. libuv đặt tiến trình con vào job object kill-on-close nên shell không sống
+   * độc lập được (chỉ tiến trình cháu thoát ra), còn detached + file khiến PowerShell thoát ngay. */
+  spawnShell(command: string, opts: { cwd: string; env: NodeJS.ProcessEnv; logFd?: number }) {
     return spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${command}`], {
       cwd: opts.cwd,
       env: opts.env,

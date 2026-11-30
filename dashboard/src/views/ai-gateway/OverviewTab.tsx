@@ -31,7 +31,7 @@ export function OverviewTab({
   onSwitchToKeysTab: () => void;
   onSwitchTab: (tab: TabId) => void;
 }) {
-  const { tunnel } = usePanel();
+  const { tunnel, info } = usePanel();
   const { host: publicHost, rawIp } = usePublicHost();
   const logs = useApi<GatewayLog[]>('/api/ai/gateway/logs', 15000);
   const orConfigured = providers.some((p) => p.id === 'openrouter' && p.configured);
@@ -39,7 +39,8 @@ export function OverviewTab({
   void orStatus;
 
   // Tính toán các loại Base URL chính xác theo cổng và mạng
-  const currentPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80') || '2083';
+  // Cổng thật của panel (không lấy cổng 443 của tunnel trycloudflare)
+  const currentPort = String(info?.port ?? (window.location.port || '2083'));
   const hostname = window.location.hostname;
   const isTunnelOrigin = hostname.includes('trycloudflare.com');
   const resolvedIp = rawIp || (publicHost && !publicHost.includes('<') ? publicHost : null);

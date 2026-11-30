@@ -13,6 +13,14 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-11-30',
     highlights: [
       {
+        title: '♻️ Cập nhật / khởi động lại không làm gián đoạn (Linux)',
+        items: [
+          'Cloudflare Tunnel chạy độc lập với agent: cập nhật hoặc khởi động lại ZenPanel vẫn giữ nguyên domain trycloudflare cũ.',
+          'Ứng dụng chạy nền (thay PM2) không bị khởi động lại khi ZenPanel cập nhật: agent mới tự nhận lại tiến trình đang chạy.',
+          'Presets Kết Nối IDE dùng bộ cấu hình đầy đủ 25+ công cụ; sửa Base URL trực tiếp sai (https + thiếu cổng) khi mở panel qua tunnel.',
+        ],
+      },
+      {
         title: '🧪 API Tester: Tests kiểu Postman',
         items: [
           'Tab Tests cho từng request: pm.test, pm.expect, pm.response (status, thời gian, headers, json, text), console.log.',

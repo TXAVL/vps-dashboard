@@ -1,7 +1,7 @@
 // ZenPanel - Trình quản lý tiến trình nền (thay PM2): chạy bot / worker 24/24, tự khởi động lại, log, CPU/RAM
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createWriteStream, existsSync, type WriteStream } from 'node:fs';
+import { closeSync, createWriteStream, existsSync, openSync, type WriteStream } from 'node:fs';
 import { mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,7 +42,28 @@ interface Runtime {
   stopping: boolean;
   timer: NodeJS.Timeout | null;
   recentCrashes: number[];
+  /** Theo dõi tiến trình nhận lại từ phiên agent trước (không có ChildProcess) */
+  watch: NodeJS.Timeout | null;
+  /** true = chạy độc lập với agent (log ra file), giữ nguyên khi agent khởi động lại. false = qua pipe (Windows) */
+  persistent: boolean;
 }
+
+/** Bản ghi pid lưu đĩa để agent mới nhận lại app đang chạy sau khi khởi động lại / cập nhật */
+interface SavedRuntime {
+  pid: number;
+  startedAt: number | null;
+  restarts: number;
+  persistent?: boolean;
+}
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
 
 export interface ProcView extends ManagedProcess {
   status: ProcStatus;
@@ -68,7 +89,7 @@ export class ProcessManager {
   private rt(id: string): Runtime {
     let r = this.runtime.get(id);
     if (!r) {
-      r = { child: null, status: 'stopped', pid: null, startedAt: null, restarts: 0, lastExit: null, log: null, stopping: false, timer: null, recentCrashes: [] };
+      r = { child: null, status: 'stopped', pid: null, startedAt: null, restarts: 0, lastExit: null, log: null, stopping: false, timer: null, recentCrashes: [], watch: null, persistent: false };
       this.runtime.set(id, r);
     }
     return r;
@@ -208,7 +229,17 @@ export class ProcessManager {
     r.stopping = false;
     r.log ??= await this.openLog(id);
 
-    const child = this.adapter.spawnShell(proc.command, { cwd: proc.cwd, env: { ...process.env, ...proc.env, ZENPANEL_PROCESS: proc.name } });
+    // stdout/stderr ghi thẳng vào file log (không qua pipe của agent) để app vẫn chạy khi agent khởi động lại / cập nhật
+    const fd = openSync(logFile(id), 'a');
+    let child: ChildProcess;
+    try {
+      child = this.adapter.spawnShell(proc.command, { cwd: proc.cwd, env: { ...process.env, ...proc.env, ZENPANEL_PROCESS: proc.name }, logFd: fd });
+    } finally {
+      closeSync(fd);
+    }
+    // Có pipe = adapter không hỗ trợ chạy độc lập (Windows): đọc log qua pipe, dừng app khi agent tắt như trước
+    r.persistent = !child.stdout && !child.stderr;
+    if (r.persistent) child.unref();
     r.child = child;
     r.pid = child.pid ?? null;
     r.status = 'running';
@@ -221,9 +252,11 @@ export class ProcessManager {
     this.saveRuntime();
   }
 
-  private onExit(id: string, child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
+  private onExit(id: string, child: ChildProcess | null, code: number | null, signal: NodeJS.Signals | null): void {
     const r = this.rt(id);
     if (r.child !== child) return;
+    if (r.watch) clearInterval(r.watch);
+    r.watch = null;
     r.child = null;
     r.pid = null;
     r.lastExit = { code, signal, at: new Date().toISOString() };
@@ -262,21 +295,37 @@ export class ProcessManager {
     r.stopping = true;
     if (r.timer) clearTimeout(r.timer);
     const child = r.child;
-    if (!child?.pid) {
+    const pid = child?.pid ?? r.pid;
+    if (!pid) {
       r.status = 'stopped';
       return;
     }
     this.write(r, 'sys', '■ Dừng theo yêu cầu');
-    await this.adapter.killTree(child.pid, false);
+    await this.adapter.killTree(pid, false);
     // Cho 8 giây để bot tự dọn dẹp rồi mới buộc dừng
     const exited = await new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => resolve(false), 8000);
-      child.once('exit', () => {
+      if (child) {
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+        return;
+      }
+      // Tiến trình nhận lại: không có sự kiện exit, kiểm tra định kỳ
+      const poll = setInterval(() => {
+        if (isAlive(pid)) return;
+        clearInterval(poll);
         clearTimeout(timer);
         resolve(true);
-      });
+      }, 300);
+      setTimeout(() => clearInterval(poll), 8100);
     });
-    if (!exited && child.pid) await this.adapter.killTree(child.pid, true);
+    if (!exited) await this.adapter.killTree(pid, true);
+    if (r.watch) clearInterval(r.watch);
+    r.watch = null;
+    r.child = null;
+    r.pid = null;
     r.status = 'stopped';
     this.saveRuntime();
   }
@@ -320,25 +369,56 @@ export class ProcessManager {
     return logFile(id);
   }
 
-  /** Lưu pid đang chạy để lần khởi động sau dọn tiến trình mồ côi (Windows không tự kill con khi agent tắt) */
+  /** Lưu pid đang chạy để agent khởi động lại nhận lại app (không kill, không chạy trùng) */
   private saveRuntime(): void {
-    const data = Object.fromEntries([...this.runtime.entries()].filter(([, r]) => r.pid).map(([id, r]) => [id, r.pid]));
+    const data: Record<string, SavedRuntime> = {};
+    for (const [id, r] of this.runtime.entries()) {
+      if (r.pid && r.status === 'running') data[id] = { pid: r.pid, startedAt: r.startedAt, restarts: r.restarts, persistent: r.persistent };
+    }
     writeJson(RUNTIME_FILE, data);
   }
 
+  /** Nhận lại tiến trình còn sống từ phiên agent trước: theo dõi bằng pid, chết thì áp dụng chính sách restart */
+  private async adopt(id: string, saved: SavedRuntime): Promise<void> {
+    const r = this.rt(id);
+    r.log ??= await this.openLog(id);
+    r.child = null;
+    r.pid = saved.pid;
+    r.startedAt = saved.startedAt ?? Date.now();
+    r.restarts = saved.restarts ?? 0;
+    r.status = 'running';
+    r.stopping = false;
+    r.persistent = true;
+    this.write(r, 'sys', `↺ Agent khởi động lại: tiếp tục theo dõi tiến trình đang chạy (pid ${saved.pid}), không khởi động lại app`);
+    if (r.watch) clearInterval(r.watch);
+    r.watch = setInterval(() => {
+      if (r.child || r.pid !== saved.pid || isAlive(saved.pid)) return;
+      this.onExit(id, null, null, null);
+    }, 3000);
+  }
+
   async bootstrap(): Promise<void> {
-    const previous = readJson<Record<string, number>>(RUNTIME_FILE, {});
-    if (Object.keys(previous).length) {
-      const list = await this.adapter.listProcesses().catch(() => []);
-      for (const [id, pid] of Object.entries(previous)) {
+    const raw = readJson<Record<string, number | SavedRuntime>>(RUNTIME_FILE, {});
+    const adopted = new Set<string>();
+    if (Object.keys(raw).length) {
+      const list = await this.adapter.listProcesses().catch(() => [] as ProcessInfo[]);
+      for (const [id, value] of Object.entries(raw)) {
+        const saved: SavedRuntime = typeof value === 'number' ? { pid: value, startedAt: null, restarts: 0, persistent: false } : value;
         const proc = procs.get(id);
-        const alive = list.find((p) => p.pid === pid);
-        // Chỉ kill khi đúng là tiến trình cũ (cùng lệnh), tránh nhầm pid đã bị hệ điều hành cấp lại
-        if (proc && alive?.command?.includes(proc.command.slice(0, 40))) await this.adapter.killTree(pid, true);
+        const alive = list.find((p) => p.pid === saved.pid);
+        // Chỉ xử lý khi đúng là tiến trình cũ (cùng lệnh), tránh nhầm pid đã bị hệ điều hành cấp lại sau reboot
+        if (!proc || !alive?.command?.includes(proc.command.slice(0, 40))) continue;
+        if (saved.persistent) {
+          await this.adopt(id, saved);
+          adopted.add(id);
+        } else {
+          // Tiến trình chạy qua pipe (Windows) còn sót: dọn để không chạy trùng
+          await this.adapter.killTree(saved.pid, true);
+        }
       }
     }
-    writeJson(RUNTIME_FILE, {});
-    for (const proc of procs.all().filter((p) => p.autostart)) await this.start(proc.id).catch(() => undefined);
+    this.saveRuntime();
+    for (const proc of procs.all().filter((p) => p.autostart && !adopted.has(p.id))) await this.start(proc.id).catch(() => undefined);
 
     // Giám sát RAM: vượt ngưỡng thì khởi động lại (giống max_memory_restart của PM2)
     this.monitor = setInterval(() => void this.checkMemory(), 15_000);
@@ -359,9 +439,18 @@ export class ProcessManager {
     }
   }
 
+  /** Agent tắt (khởi động lại / cập nhật): app chạy độc lập (Linux) được giữ nguyên để phiên sau nhận lại;
+   * app chạy qua pipe (Windows) thì dừng như trước vì không thể sống sót khi agent tắt. */
   async shutdown(): Promise<void> {
     if (this.monitor) clearInterval(this.monitor);
-    await Promise.all(procs.all().map((p) => this.stop(p.id).catch(() => undefined)));
+    const piped = [...this.runtime.entries()].filter(([, r]) => !r.persistent && r.pid).map(([id]) => id);
+    await Promise.all(piped.map((id) => this.stop(id).catch(() => undefined)));
+    this.saveRuntime();
+    for (const r of this.runtime.values()) {
+      if (r.timer) clearTimeout(r.timer);
+      if (r.watch) clearInterval(r.watch);
+      r.log?.end();
+    }
   }
 
   // ------------------------------------------------------------ Nhập từ PM2

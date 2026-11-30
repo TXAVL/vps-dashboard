@@ -131,6 +131,7 @@ export default function AiGateway() {
           saveGateway={saveGateway}
           keys={keysApi.data ?? []}
           providers={providers.data}
+          models={allModels.data ?? []}
           onSwitchToProviders={() => setTab('providers')}
         />
       )}

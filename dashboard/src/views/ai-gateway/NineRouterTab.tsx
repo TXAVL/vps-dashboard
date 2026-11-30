@@ -1,34 +1,33 @@
 // ZenPanel - AI Gateway (NineRouterTab)
-import { useState } from 'react';
-import { Bot, Code, Globe, KeyRound, Layers, Network, Sparkles, Terminal, Zap } from 'lucide-react';
-import { Badge, Button, Card, CopyButton, Toggle, cn } from '../../components/ui';
-import { usePublicHost } from '../../lib/panel';
+import { Globe, KeyRound, Sparkles, Zap } from 'lucide-react';
+import { Badge, Button, Toggle } from '../../components/ui';
+import { usePanel, usePublicHost } from '../../lib/panel';
+import { AiAgentConfigGenerator } from '../../components/AiAgentConfigGenerator';
 import type { AiProvider } from '../../lib/types';
-import type { GatewaySettings, GatewayApiKeyView } from './shared';
+import type { AiModel, GatewaySettings, GatewayApiKeyView } from './shared';
 
 export function NineRouterTab({
   gateway,
   saveGateway,
   keys,
   providers,
+  models,
   onSwitchToProviders,
 }: {
   gateway: GatewaySettings;
   saveGateway: (patch: Partial<GatewaySettings>, msg: string) => Promise<void>;
   keys: GatewayApiKeyView[];
   providers: AiProvider[];
+  models: AiModel[];
   onSwitchToProviders: () => void;
 }) {
-  const [client, setClient] = useState<'cursor' | 'claude' | 'cline' | 'windsurf' | 'continue' | 'aider'>('cursor');
-  const [selectedKey, setSelectedKey] = useState<string>(gateway.apiKey);
-  const { host, rawIp, isTunnel } = usePublicHost();
-
-  const effectiveHost = isTunnel ? (rawIp || host || window.location.hostname) : host;
-  const originUrl = typeof window !== 'undefined'
-    ? `${window.location.protocol}//${effectiveHost.includes(':') ? `[${effectiveHost}]` : effectiveHost}${window.location.port ? `:${window.location.port}` : ''}`
-    : 'http://127.0.0.1:2083';
-  const baseUrl = `${originUrl}/zen/v1`;
-  const anthropicBaseUrl = `${originUrl}/zen`;
+  const { rawIp, isTunnel } = usePublicHost();
+  const { info, tunnel } = usePanel();
+  // Cổng thật của panel; khi vào qua trycloudflare thì link trực tiếp phải là http://IP:cổng
+  const panelPort = String(info?.port ?? (window.location.port || '2083'));
+  const directOrigin = isTunnel ? `http://${rawIp ?? '<IP_VPS_CỦA_BẠN>'}:${panelPort}` : window.location.origin;
+  const directBase = `${directOrigin}/zen/v1`;
+  const tunnelBase = tunnel?.status === 'online' && tunnel.url ? `${tunnel.url}/zen/v1` : null;
 
   const openRouterConfigured = providers.find((p) => p.id === 'openrouter')?.configured ?? false;
 
@@ -96,238 +95,21 @@ export function NineRouterTab({
         </div>
       </div>
 
-      {/* IDE Presets Section */}
-      <Card title="Cấu hình 1-Click cho Coding Assistants & IDEs">
-        <div className="space-y-4">
-          <p className="text-xs text-slate-400">Chọn IDE bạn đang dùng để lấy ngay file cấu hình hoặc câu lệnh terminal hoàn chỉnh:</p>
-          {/* Key selector & Base URL display */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 rounded-2xl border border-slate-700/60 bg-ink-950/60 p-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <Network className="size-3.5 text-zen-blue" /> OpenAI Compatible Base URL:
-              </label>
-              <div className="flex items-center gap-2">
-                <input readOnly value={baseUrl} className="input mono text-xs h-9 flex-1 text-blue-300" />
-                <CopyButton value={baseUrl} />
-              </div>
-              <p className="text-[11px] text-slate-400">
-                {isTunnel ? 'Đang tự resolve sang IP Public thực tế của VPS để kết nối trực tiếp.' : 'Dùng domain hoặc IP VPS của bạn.'}
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <KeyRound className="size-3.5 text-purple-400" /> API Key gắn vào cấu hình:
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  value={selectedKey}
-                  onChange={(e) => setSelectedKey(e.target.value)}
-                  placeholder="Dán tzp_live_... hoặc dùng Master Key"
-                  className="input text-xs h-9 flex-1 mono"
-                />
-                {selectedKey !== gateway.apiKey && (
-                  <Button size="xs" variant="ghost" onClick={() => setSelectedKey(gateway.apiKey)}>
-                    Dùng Master
-                  </Button>
-                )}
-                <CopyButton value={selectedKey} />
-              </div>
-              <p className="text-[11px] text-slate-400">
-                Mặc định dùng Master Key ({gateway.apiKey.slice(0, 10)}…). Nếu muốn giới hạn RPM/Model theo dự án, tạo key ở tab "Cấp phát API Keys" rồi dán <code className="mono">tzp_live_...</code> vào đây.
-                {keys.length > 0 ? ` (Đang có ${keys.length} key đã cấp phát)` : ''}
-              </p>
-            </div>
-          </div>
-
-          {/* Client Navigation Pills */}
-          <div className="flex flex-wrap gap-2 pt-2">
-            {[
-              { id: 'cursor', label: 'Cursor IDE', icon: Code },
-              { id: 'claude', label: 'Claude Code (CLI)', icon: Terminal },
-              { id: 'cline', label: 'Cline / Roo Code (VS Code)', icon: Bot },
-              { id: 'windsurf', label: 'Windsurf (Codeium)', icon: Sparkles },
-              { id: 'continue', label: 'Continue.dev', icon: Layers },
-              { id: 'aider', label: 'Aider AI', icon: Terminal },
-            ].map((item) => (
-              <button
-                key={item.id}
-                onClick={() => setClient(item.id as any)}
-                className={cn(
-                  'flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition shadow-sm',
-                  client === item.id
-                    ? 'bg-purple-600 text-white shadow-purple-600/30 ring-1 ring-purple-400'
-                    : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white',
-                )}
-              >
-                <item.icon className="size-4" />
-                {item.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Client Instruction Details */}
-          <div className="rounded-2xl border border-slate-700/60 bg-ink-950 p-5 space-y-4">
-            {client === 'cursor' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-white flex items-center gap-2">
-                    <Code className="size-4 text-purple-400" /> Cấu hình Cursor IDE
-                  </h4>
-                  <CopyButton
-                    value={`Base URL: ${baseUrl}\nAPI Key: ${selectedKey}\nModels: auto, openai/gpt-4o, anthropic/claude-3-7-sonnet, gemini/gemini-2.5-flash`}
-                  />
-                </div>
-                <ol className="list-decimal space-y-2 pl-5 text-xs text-slate-300">
-                  <li>Mở Cursor → Nhấn <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-white">Ctrl + Shift + J</kbd> (hoặc Settings → Cursor Settings → Models).</li>
-                  <li>Kéo xuống mục <b>OpenAI API Key</b>:
-                    <div className="mt-1.5 space-y-1 font-mono text-[11px] bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                      <div><b>Override OpenAI Base URL:</b> <span className="text-blue-300">{baseUrl}</span></div>
-                      <div><b>OpenAI API Key:</b> <span className="text-amber-300">{selectedKey}</span></div>
-                    </div>
-                  </li>
-                  <li>Ở danh sách Model, thêm các model mong muốn: <code className="mono text-emerald-300">auto</code>, <code className="mono text-emerald-300">openai/gpt-4o</code>, <code className="mono text-emerald-300">anthropic/claude-3-7-sonnet</code> hoặc <code className="mono text-emerald-300">gemini/gemini-2.5-flash</code>.</li>
-                  <li>Bật toggle cho model đó. Khi chat hoặc agent sinh code, Cursor sẽ đi qua ZenPanel AI Gateway của VPS với đầy đủ fallback tự động!</li>
-                </ol>
-              </div>
-            )}
-
-            {client === 'claude' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-white flex items-center gap-2">
-                    <Terminal className="size-4 text-purple-400" /> Cấu hình Claude Code CLI (Anthropic)
-                  </h4>
-                  <CopyButton
-                    value={`export ANTHROPIC_BASE_URL="${anthropicBaseUrl}"\nexport ANTHROPIC_AUTH_TOKEN="${selectedKey}"\nclaude`}
-                  />
-                </div>
-                <p className="text-xs text-slate-300">Chạy các câu lệnh sau trong terminal để trỏ Claude Code về AI Gateway:</p>
-                <pre className="rounded-xl bg-slate-900 p-3 text-xs font-mono text-emerald-300 border border-slate-800 overflow-x-auto">
-{`# 1. Đặt biến môi trường Endpoint & Key (Claude Code tự gọi /v1/messages)
-export ANTHROPIC_BASE_URL="${anthropicBaseUrl}"
-export ANTHROPIC_AUTH_TOKEN="${selectedKey}"
-
-# 2. Khởi động Claude Code
-claude`}
-                </pre>
-                <p className="text-[11px] text-slate-400">
-                  💡 Bạn có thể thêm 2 dòng export trên vào <code className="mono">~/.bashrc</code> hoặc <code className="mono">~/.zshrc</code> để dùng vĩnh viễn.
-                </p>
-              </div>
-            )}
-
-            {client === 'cline' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-white flex items-center gap-2">
-                    <Bot className="size-4 text-purple-400" /> Cấu hình Cline / Roo Code (VS Code Extension)
-                  </h4>
-                  <CopyButton
-                    value={JSON.stringify(
-                      {
-                        apiProvider: 'openai-compatible',
-                        openAiBaseUrl: baseUrl,
-                        openAiApiKey: selectedKey,
-                        openAiModelId: gateway.defaultModel || 'auto',
-                      },
-                      null,
-                      2,
-                    )}
-                  />
-                </div>
-                <div className="space-y-2 text-xs text-slate-300">
-                  <p>Trong extension Cline / Roo Code trên VS Code, chọn biểu tượng bánh răng Settings và điền:</p>
-                  <div className="space-y-1 font-mono text-[11px] bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                    <div><b>API Provider:</b> <span className="text-purple-300">OpenAI Compatible</span></div>
-                    <div><b>Base URL:</b> <span className="text-blue-300">{baseUrl}</span></div>
-                    <div><b>API Key:</b> <span className="text-amber-300">{selectedKey}</span></div>
-                    <div><b>Model ID:</b> <span className="text-emerald-300">{gateway.defaultModel || 'auto'}</span></div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {client === 'windsurf' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-white flex items-center gap-2">
-                    <Sparkles className="size-4 text-purple-400" /> Cấu hình Windsurf (Codeium)
-                  </h4>
-                  <CopyButton
-                    value={`OpenAI Base URL: ${baseUrl}\nAPI Key: ${selectedKey}\nModel: ${gateway.defaultModel || 'auto'}`}
-                  />
-                </div>
-                <p className="text-xs text-slate-300">
-                  Trong Windsurf Settings → Cascade → Advanced AI Provider:
-                </p>
-                <div className="space-y-1 font-mono text-[11px] bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                  <div><b>Custom LLM Base URL:</b> <span className="text-blue-300">{baseUrl}</span></div>
-                  <div><b>API Key:</b> <span className="text-amber-300">{selectedKey}</span></div>
-                </div>
-              </div>
-            )}
-
-            {client === 'continue' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-white flex items-center gap-2">
-                    <Layers className="size-4 text-purple-400" /> Cấu hình Continue.dev (~/.continue/config.json)
-                  </h4>
-                  <CopyButton
-                    value={JSON.stringify(
-                      {
-                        models: [
-                          {
-                            title: 'ZenPanel AI Gateway (Auto Fallback)',
-                            provider: 'openai',
-                            model: gateway.defaultModel || 'auto',
-                            apiKey: selectedKey,
-                            apiBase: baseUrl,
-                          },
-                        ],
-                      },
-                      null,
-                      2,
-                    )}
-                  />
-                </div>
-                <pre className="rounded-xl bg-slate-900 p-3 text-xs font-mono text-slate-300 border border-slate-800 overflow-x-auto">
-{`{
-  "models": [
-    {
-      "title": "ZenPanel AI Gateway",
-      "provider": "openai",
-      "model": "${gateway.defaultModel || 'auto'}",
-      "apiKey": "${selectedKey}",
-      "apiBase": "${baseUrl}"
-    }
-  ]
-}`}
-                </pre>
-              </div>
-            )}
-
-            {client === 'aider' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-white flex items-center gap-2">
-                    <Terminal className="size-4 text-purple-400" /> Cấu hình Aider AI
-                  </h4>
-                  <CopyButton
-                    value={`export OPENAI_API_BASE="${baseUrl}"\nexport OPENAI_API_KEY="${selectedKey}"\naider --model openai/${gateway.defaultModel || 'auto'}`}
-                  />
-                </div>
-                <pre className="rounded-xl bg-slate-900 p-3 text-xs font-mono text-emerald-300 border border-slate-800 overflow-x-auto">
-{`export OPENAI_API_BASE="${baseUrl}"
-export OPENAI_API_KEY="${selectedKey}"
-aider --model openai/${gateway.defaultModel || 'auto'}`}
-                </pre>
-              </div>
-            )}
-          </div>
-        </div>
-      </Card>
+      {/* IDE Presets: dùng chung bộ tạo cấu hình đầy đủ (25+ công cụ, đúng OS/shell) */}
+      <AiAgentConfigGenerator
+        base={tunnelBase && isTunnel ? tunnelBase : directBase}
+        directBase={directBase}
+        tunnelBase={tunnelBase}
+        dockerBase={`http://172.17.0.1:${panelPort}/zen/v1`}
+        panelOrigin={window.location.origin}
+        keys={keys.map((k) => ({ id: k.id, name: k.name, masked: k.masked, key: (k as { key?: string }).key }))}
+        activeApiKey={gateway.apiKey}
+        models={models.map((m) => ({ id: m.id, name: m.name, provider: m.provider }))}
+        tier1Model={gateway.tier1Model || gateway.defaultModel || null}
+        tier2Model={gateway.tier2Model || gateway.fallbacks[0] || null}
+        tier3Model={gateway.tier3Model || gateway.fallbacks[1] || null}
+        defaultModel={gateway.defaultModel}
+      />
 
       {/* OpenRouter Integration Banner */}
       <div className="rounded-2xl border border-slate-700/60 bg-ink-950/60 p-5 space-y-3">

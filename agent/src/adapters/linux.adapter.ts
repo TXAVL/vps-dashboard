@@ -768,10 +768,10 @@ export class LinuxAdapter implements OSAdapter {
     return exec(shell, ['-c', command], opts);
   }
 
-  spawnShell(command: string, opts: { cwd: string; env: NodeJS.ProcessEnv }) {
+  spawnShell(command: string, opts: { cwd: string; env: NodeJS.ProcessEnv; logFd?: number }) {
     const shell = existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
     // detached = process group riêng, để dừng được cả cây tiến trình bằng kill(-pid)
-    return spawn(shell, ['-c', command], { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    return spawn(shell, ['-c', command], { cwd: opts.cwd, env: opts.env, detached: true, stdio: opts.logFd !== undefined ? ['ignore', opts.logFd, opts.logFd] : ['ignore', 'pipe', 'pipe'] });
   }
 
   async killTree(pid: number, force: boolean): Promise<void> {

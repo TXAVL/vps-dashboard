@@ -1,12 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { OSAdapter } from '../adapters/base.adapter.js';
 import { resolveTool } from '../core/download.js';
 import { dataPath } from '../core/store.js';
 
 const RELEASE_BASE = 'https://github.com/cloudflare/cloudflared/releases/latest/download';
-const URL_PATTERN = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
+// Bỏ qua api.trycloudflare.com (endpoint cấp domain xuất hiện trong log lỗi)
+const URL_PATTERN = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i;
 const START_TIMEOUT_MS = 45_000;
 const MAX_RESTART_DELAY_MS = 60_000;
 
@@ -43,7 +44,7 @@ export class TunnelService extends EventEmitter {
   /** Khởi động tunnel, resolve khi nhận được URL công khai. Tái sử dụng tiến trình cũ nếu có */
   async start(): Promise<string> {
     this.stopping = false;
-    const existing = this.checkExistingTunnel();
+    const existing = await this.checkExistingTunnel();
     if (existing) {
       return existing;
     }
@@ -52,7 +53,7 @@ export class TunnelService extends EventEmitter {
   }
 
   /** Kiểm tra xem có tiến trình cloudflared cũ nào còn đang chạy (sau khi restart agent hoặc update) */
-  private checkExistingTunnel(): string | null {
+  private async checkExistingTunnel(): Promise<string | null> {
     try {
       const pidFile = dataPath('tunnel.pid');
       const urlFile = dataPath('tunnel.url');
@@ -65,6 +66,13 @@ export class TunnelService extends EventEmitter {
       try {
         process.kill(pid, 0);
       } catch {
+        try { unlinkSync(pidFile); } catch {}
+        return null;
+      }
+      // Sau khi VPS reboot, pid cũ có thể đã thuộc về tiến trình khác: chỉ nhận lại khi đúng là cloudflared
+      const list = await this.adapter.listProcesses().catch(() => []);
+      const proc = list.find((p) => p.pid === pid);
+      if (!proc || !`${proc.name} ${proc.command ?? ''}`.toLowerCase().includes('cloudflared')) {
         try { unlinkSync(pidFile); } catch {}
         return null;
       }
@@ -122,11 +130,20 @@ export class TunnelService extends EventEmitter {
     this.setState({ status: 'starting', url: null, error: null });
 
     return new Promise((resolve, reject) => {
-      const child = spawn(binary, ['tunnel', '--no-autoupdate', ...this.extraArgs, '--url', this.localUrl], {
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: process.platform !== 'win32',
-      });
+      // Ghi log thẳng vào file thay vì pipe: agent tắt/cập nhật thì cloudflared vẫn chạy, domain giữ nguyên
+      const logFile = dataPath('tunnel.log');
+      const fd = openSync(logFile, 'w');
+      let child: ChildProcess;
+      try {
+        child = spawn(binary, ['tunnel', '--no-autoupdate', ...this.extraArgs, '--url', this.localUrl], {
+          windowsHide: true,
+          stdio: ['ignore', fd, fd],
+          detached: true,
+        });
+      } finally {
+        closeSync(fd);
+      }
+      child.unref();
       this.child = child;
       if (child.pid) {
         try {
@@ -135,7 +152,9 @@ export class TunnelService extends EventEmitter {
       }
 
       let settled = false;
+      let poll: NodeJS.Timeout | null = null;
       const timer = setTimeout(() => {
+        if (poll) clearInterval(poll);
         if (settled) return;
         settled = true;
         child.kill();
@@ -145,11 +164,21 @@ export class TunnelService extends EventEmitter {
         reject(new Error('Hết thời gian chờ Cloudflare cấp domain trycloudflare.com'));
       }, START_TIMEOUT_MS);
 
-      // cloudflared ghi log (kể cả URL) ra stderr
-      const onData = (chunk: Buffer) => {
-        if (this.state.status === 'online') return;
-        const match = chunk.toString().match(URL_PATTERN);
+      // cloudflared ghi URL vào log: đọc file định kỳ tới khi thấy domain
+      const readUrl = () => {
+        if (this.state.status === 'online') {
+          if (poll) clearInterval(poll);
+          return;
+        }
+        let text = '';
+        try {
+          text = readFileSync(logFile, 'utf8');
+        } catch {
+          return;
+        }
+        const match = text.match(URL_PATTERN);
         if (!match) return;
+        if (poll) clearInterval(poll);
         this.restartDelay = 2_000;
         this.setState({ status: 'online', url: match[0], error: null });
         try {
@@ -161,10 +190,10 @@ export class TunnelService extends EventEmitter {
           resolve(match[0]);
         }
       };
-      child.stdout?.on('data', onData);
-      child.stderr?.on('data', onData);
+      poll = setInterval(readUrl, 400);
 
       child.on('error', (err) => {
+        if (poll) clearInterval(poll);
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -175,6 +204,7 @@ export class TunnelService extends EventEmitter {
       });
 
       child.on('exit', (code) => {
+        if (poll) clearInterval(poll);
         if (this.child === child) this.child = null;
         try { unlinkSync(dataPath('tunnel.pid')); } catch {}
         try { unlinkSync(dataPath('tunnel.url')); } catch {}
