@@ -702,7 +702,7 @@ export function OverviewTab({
               </p>
               <div className="mono text-[11px] text-slate-300 space-y-0.5">
                 <div>• <code className="text-sky-300">gemini/gemini-3.5-flash-lite</code></div>
-                <div>• <code className="text-orange-300">anthropic/claude-3-7-sonnet</code></div>
+                <div>• <code className="text-orange-300">anthropic/claude-sonnet-5-5</code></div>
                 <div>• <code className="text-purple-300">agent/coder</code> (Sub-Agent)</div>
               </div>
             </div>

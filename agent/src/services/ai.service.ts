@@ -45,7 +45,7 @@ export const AI_PROVIDERS: ProviderDef[] = [
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'claude-3-5-haiku-20241022',
+          model: 'claude-haiku-5-5',
           max_tokens: 1,
           messages: [{ role: 'user', content: 'hi' }],
         }),

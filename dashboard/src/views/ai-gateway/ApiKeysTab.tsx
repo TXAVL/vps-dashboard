@@ -398,7 +398,7 @@ export function ApiKeysTab({
               {curlCommand}
             </pre>
             <p className="text-[11px] text-slate-400">
-              * Thay <code className="text-indigo-300">auto</code> bằng bất kỳ model nào: <code className="text-white">gemini/gemini-3.5-flash-lite</code>, <code className="text-white">anthropic/claude-3-7-sonnet</code>, <code className="text-white">openai/gpt-4o</code> hoặc Sub-Agent <code className="text-purple-300">agent/tên_agent</code>.
+              * Thay <code className="text-indigo-300">auto</code> bằng bất kỳ model nào: <code className="text-white">gemini/gemini-3.5-flash-lite</code>, <code className="text-white">anthropic/claude-sonnet-5-5</code>, <code className="text-white">openai/gpt-4o</code> hoặc Sub-Agent <code className="text-purple-300">agent/tên_agent</code>.
             </p>
           </div>
         </div>

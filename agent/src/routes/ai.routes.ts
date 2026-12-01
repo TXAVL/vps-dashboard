@@ -162,7 +162,7 @@ function getGatewayGuide(gateway: AiGatewayService) {
       'tier1': 'Gọi model chính cao cấp (Tier 1).',
       'tier2': 'Gọi model tốc độ cao / chi phí thấp (Tier 2).',
       'tier3': 'Gọi model miễn phí / cứu cánh (Tier 3).',
-      '<provider>/<model>': 'Gọi trực tiếp model theo tên, ví dụ: gemini/gemini-3.5-flash-lite, openai/gpt-4o, anthropic/claude-3-7-sonnet-20250219, deepseek/deepseek-chat',
+      '<provider>/<model>': 'Gọi trực tiếp model theo tên, ví dụ: gemini/gemini-3.5-flash-lite, openai/gpt-4o, anthropic/claude-sonnet-5-5, deepseek/deepseek-chat',
       'agent/<subagent_id>': 'Gọi Sub-Agent chuyên môn hoá đã cấu hình trong ZenPanel.',
     },
     endpoints: [

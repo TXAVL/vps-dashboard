@@ -738,7 +738,7 @@ export function RightUtilityPanel({ open, onClose, onOpenDoctor, pinned, onToggl
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-slate-400">
                       <span>Cursor IDE Settings:</span>
-                      <CopyButton value={`Override OpenAI Base URL: ${aiBaseUrl}\nAPI Key: <API_KEY_GATEWAY_CỦA_BẠN>\nCustom Models: auto, openai/gpt-4o, anthropic/claude-3-7-sonnet, gemini/gemini-2.5-flash`} />
+                      <CopyButton value={`Override OpenAI Base URL: ${aiBaseUrl}\nAPI Key: <API_KEY_GATEWAY_CỦA_BẠN>\nCustom Models: auto, openai/gpt-4o, anthropic/claude-sonnet-5-5, gemini/gemini-2.5-flash`} />
                     </div>
                     <div className="space-y-1 text-slate-300 font-mono text-[10px] bg-slate-900/90 p-2 rounded">
                       <div><b className="text-purple-300">Base URL:</b> {aiBaseUrl}</div>

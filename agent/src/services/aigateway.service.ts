@@ -770,7 +770,7 @@ export class AiGatewayService {
     }
     const first = this.ai.list().find((p) => p.configured);
     if (first) {
-      if (first.id === 'anthropic') return 'anthropic/claude-3-7-sonnet-20250219';
+      if (first.id === 'anthropic') return 'anthropic/claude-sonnet-5-5';
       if (first.id === 'openai') return 'openai/gpt-4o';
       if (first.id === 'deepseek') return 'deepseek/deepseek-chat';
       if (first.id === 'gemini') return 'gemini/gemini-2.5-flash';

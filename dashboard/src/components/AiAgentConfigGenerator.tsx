@@ -338,7 +338,7 @@ export function AiAgentConfigGenerator({
    - tier1         (Model chính cao cấp: ${tier1Name})
    - ${selectedModel !== 'auto' ? selectedModel : 'gpt-4o'}
    - deepseek-chat
-   - claude-3-7-sonnet-20250219`;
+   - claude-sonnet-5-5`;
 
         return {
           title: 'Cấu hình Cursor IDE',
@@ -452,7 +452,7 @@ export function AiAgentConfigGenerator({
 1. API Provider: OpenAI Compatible
 2. Base URL: ${effectiveBaseUrl}
 3. API Key: ${resolvedKey}
-4. Model ID: ${modelToUse} (hoặc: auto / gpt-4o / claude-3-7-sonnet-20250219 / deepseek-chat)
+4. Model ID: ${modelToUse} (hoặc: auto / gpt-4o / claude-sonnet-5-5 / deepseek-chat)
 5. Hỗ trợ đầy đủ Streaming SSE & Tool Calling Function!`;
 
         return {

@@ -240,7 +240,7 @@ export class AiCompanyService {
     };
 
     if (worker.id === 'dev' && configuredProviders.includes('anthropic')) {
-      return getProviderModel('anthropic', 'claude-3-7-sonnet');
+      return getProviderModel('anthropic', 'claude-sonnet-5-5');
     }
     if (worker.id === 'dev' && configuredProviders.includes('openai')) {
       return getProviderModel('openai', 'gpt-4o');

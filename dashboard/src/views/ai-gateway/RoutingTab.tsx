@@ -52,7 +52,7 @@ export function RoutingTab({ gateway, saveGateway, models }: { gateway: GatewayS
               <Badge tone="blue" className="text-[10px]">Ưu tiên #1</Badge>
             </div>
             <p className="text-xs text-slate-300">
-              Model mạnh nhất cho reasoning, coding chuyên sâu và tác vụ phức tạp (Claude 3.7 Sonnet, GPT-4o, Gemini 2.5 Pro...).
+              Model mạnh nhất cho reasoning, coding chuyên sâu và tác vụ phức tạp (Claude Sonnet 5.5, GPT-4o, Gemini 2.5 Pro...).
             </p>
             <div className="space-y-1">
               <label className="text-[11px] font-semibold text-slate-400">Chọn Model Tier 1:</label>

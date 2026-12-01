@@ -27,7 +27,7 @@ export const APP_GUIDES: Record<string, AppGuide> = {
       '  4. Trong Workflow: Kéo node "AI Agent" + gắn node "OpenAI Chat Model" vào cổng Model.',
       '  5. ⚠️ MẪU CHỐT Ô MODEL: Bấm vào biểu tượng bút/chuyển đổi cạnh ô "Model" sang chế độ "Expression (Custom Model Name)" để gõ model mong muốn:',
       '     • gemini/gemini-3.5-flash-lite (Google Gemini 3.5 Flash Lite siêu nhanh, chuẩn mới nhất)',
-      '     • anthropic/claude-3-7-sonnet (Claude thông minh bậc nhất)',
+      '     • anthropic/claude-sonnet-5-5 (Claude thông minh bậc nhất)',
       '     • openai/gpt-4o',
       '     • agent/coder (Sub-Agent của ZenPanel tự nạp system prompt)',
       '     • auto (ZenPanel tự động phân luồng & chuyển đổi khi quá tải/hết quota)',
