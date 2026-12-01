@@ -1,8 +1,8 @@
 // ZenPanel - AI Gateway (RoutingTab)
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, Bot, Check, Globe, Plus, RotateCw, Route, Sparkles, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bot, Check, Globe, Pin, Plus, RotateCw, Route, Sparkles, X } from 'lucide-react';
 import { Badge, Button, Card, IconButton, Select, Toggle, cn } from '../../components/ui';
-import { type AiModel, type GatewaySettings } from './shared';
+import { MODEL_FAMILIES, modelOfFamily, type AiModel, type GatewaySettings } from './shared';
 
 export function RoutingTab({ gateway, saveGateway, models }: { gateway: GatewaySettings; saveGateway: (patch: Partial<GatewaySettings>, msg: string) => Promise<void>; models: AiModel[] }) {
   const [pick, setPick] = useState('');
@@ -140,6 +140,44 @@ export function RoutingTab({ gateway, saveGateway, models }: { gateway: GatewayS
           </div>
         </div>
       </div>
+
+      {/* MODEL CỐ ĐỊNH THEO HÃNG */}
+      <Card title="📌 Model cố định theo hãng" icon={Pin}>
+        <p className="mb-3 text-xs leading-relaxed text-slate-300">
+          Khi khách gửi tên hãng (<code className="mono text-white">claude</code>, <code className="mono text-white">gpt</code>, <code className="mono text-white">grok</code>…), gateway dùng đúng model bạn chọn ở đây. Khách gửi tên model cụ thể (vd <code className="mono text-white">claude-haiku-4-5</code>) thì vẫn nhận đúng model đó, không bị đổi. Hãng chưa chọn model sẽ trả lỗi rõ ràng.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {MODEL_FAMILIES.map((f) => {
+            const current = gateway.familyModels?.[f.id] ?? '';
+            const options = models.filter((m) => modelOfFamily(m.id, f));
+            return (
+              <div key={f.id} className="space-y-1 rounded-xl border border-slate-800 bg-ink-950/50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-white">{f.label}</span>
+                  {current ? <Badge tone="green" className="text-[10px]">Đã đặt</Badge> : <Badge tone="amber" className="text-[10px]">Chưa đặt</Badge>}
+                </div>
+                <Select
+                  value={current}
+                  onChange={(e) =>
+                    void saveGateway({ familyModels: { [f.id]: e.target.value } }, e.target.value ? `${f.label}: ${e.target.value}` : `Đã bỏ model cố định của ${f.label}`)
+                  }
+                >
+                  <option value="">— Chưa đặt ({options.length} model khả dụng) —</option>
+                  {current && !options.some((m) => m.id === current) && <option value={current}>{current}</option>}
+                  {options.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id}
+                    </option>
+                  ))}
+                </Select>
+                <div className="text-[11px] text-slate-500">
+                  Khách gọi: <code className="mono text-slate-300">{[f.id, ...f.aliases].join(', ')}</code>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
 
       {/* TÍNH NĂNG ĐỘC QUYỀN 9ROUTER: RTK TOKEN SAVER & CHIẾN LƯỢC XOAY VÒNG */}
       <div className="grid gap-4 xl:grid-cols-2">

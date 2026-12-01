@@ -80,6 +80,28 @@ export interface GatewaySettings {
   injectIdentity?: boolean;
   openrouterSort?: 'default' | 'price' | 'latency' | 'throughput';
   openrouterAllowFallbacks?: boolean;
+  /** Model cố định cho từng hãng: khách gửi "claude", "gpt"... -> dùng model này */
+  familyModels?: Record<string, string>;
+}
+
+/** Danh sách hãng AI (khớp MODEL_FAMILIES ở agent/src/services/aigateway.service.ts) */
+export const MODEL_FAMILIES: { id: string; label: string; org: string; match: RegExp; aliases: string[] }[] = [
+  { id: 'claude', label: 'Claude (Anthropic)', org: 'anthropic', match: /^claude/, aliases: ['anthropic'] },
+  { id: 'gpt', label: 'ChatGPT (OpenAI)', org: 'openai', match: /^(gpt|o\d|chatgpt|codex)/, aliases: ['chatgpt', 'openai'] },
+  { id: 'grok', label: 'Grok (xAI)', org: 'x-ai', match: /^grok/, aliases: ['xai', 'x-ai'] },
+  { id: 'deepseek', label: 'DeepSeek', org: 'deepseek', match: /^deepseek/, aliases: [] },
+  { id: 'gemini', label: 'Gemini (Google)', org: 'google', match: /^(gemini|gemma)/, aliases: ['google'] },
+  { id: 'muse', label: 'Muse (Meta)', org: 'meta', match: /^muse/, aliases: ['meta'] },
+  { id: 'llama', label: 'Llama (Meta)', org: 'meta-llama', match: /^llama/, aliases: [] },
+  { id: 'mistral', label: 'Mistral', org: 'mistralai', match: /^(mistral|mixtral|codestral|devstral|magistral)/, aliases: [] },
+  { id: 'qwen', label: 'Qwen', org: 'qwen', match: /^(qwen|qwq)/, aliases: [] },
+  { id: 'kimi', label: 'Kimi (Moonshot)', org: 'moonshotai', match: /^kimi/, aliases: ['moonshot'] },
+];
+
+export function modelOfFamily(id: string, family: { org: string; match: RegExp }): boolean {
+  const lower = id.toLowerCase();
+  if (lower.endsWith(':batch')) return false;
+  return lower.includes(`${family.org}/`) || family.match.test(lower.slice(lower.lastIndexOf('/') + 1));
 }
 
 export interface GatewayApiKeyView {

@@ -49,6 +49,8 @@ export interface GatewaySettings {
   /** Tuỳ chọn định tuyến OpenRouter: sort theo giá / độ trễ / băng thông */
   openrouterSort?: 'default' | 'price' | 'latency' | 'throughput';
   openrouterAllowFallbacks?: boolean;
+  /** Model cố định admin đặt cho từng hãng: khách gửi tên hãng ("claude", "gpt", "grok"...) -> dùng đúng model này */
+  familyModels: Record<string, string>;
 }
 
 export interface GatewayCombo {
@@ -188,6 +190,7 @@ function settings(): GatewaySettings {
     openrouterAllowFallbacks: current.openrouterAllowFallbacks !== undefined ? Boolean(current.openrouterAllowFallbacks) : true,
     ...current,
     combos: Array.isArray(current.combos) ? current.combos : [],
+    familyModels: current.familyModels && typeof current.familyModels === 'object' ? current.familyModels : {},
     apiKey: valid ? current.apiKey! : newKey(),
   };
   // Lần đầu (hoặc key cũ dạng zp-): sinh API key tzp_ mới và lưu lại
@@ -198,18 +201,36 @@ function settings(): GatewaySettings {
 const PROVIDER_IDS = AI_PROVIDERS.map((p) => p.id) as string[];
 
 /** Họ model -> nhà cung cấp gốc + tiền tố tổ chức trên OpenRouter */
-const MODEL_FAMILIES: { match: RegExp; label: string; direct: AiProviderId | null; org: string }[] = [
-  { match: /^claude/, label: 'Claude (Anthropic)', direct: 'anthropic', org: 'anthropic' },
-  { match: /^(gpt|o\d|chatgpt|codex)/, label: 'ChatGPT (OpenAI)', direct: 'openai', org: 'openai' },
-  { match: /^grok/, label: 'Grok (xAI)', direct: null, org: 'x-ai' },
-  { match: /^deepseek/, label: 'DeepSeek', direct: 'deepseek', org: 'deepseek' },
-  { match: /^(gemini|gemma)/, label: 'Gemini (Google)', direct: 'gemini', org: 'google' },
-  { match: /^muse/, label: 'Muse (Meta)', direct: null, org: 'meta' },
-  { match: /^llama/, label: 'Llama (Meta)', direct: 'groq', org: 'meta-llama' },
-  { match: /^(mistral|mixtral|codestral|devstral|magistral)/, label: 'Mistral', direct: null, org: 'mistralai' },
-  { match: /^(qwen|qwq)/, label: 'Qwen', direct: null, org: 'qwen' },
-  { match: /^kimi/, label: 'Kimi (Moonshot)', direct: null, org: 'moonshotai' },
+export interface ModelFamily {
+  /** Khoá lưu trong familyModels, cũng là tên model khách gửi lên (vd "claude") */
+  id: string;
+  /** Các tên khác khách có thể gửi cho cùng hãng */
+  aliases: string[];
+  match: RegExp;
+  label: string;
+  direct: AiProviderId | null;
+  org: string;
+}
+
+export const MODEL_FAMILIES: ModelFamily[] = [
+  { id: 'claude', aliases: ['anthropic'], match: /^claude/, label: 'Claude (Anthropic)', direct: 'anthropic', org: 'anthropic' },
+  { id: 'gpt', aliases: ['chatgpt', 'openai'], match: /^(gpt|o\d|chatgpt|codex)/, label: 'ChatGPT (OpenAI)', direct: 'openai', org: 'openai' },
+  { id: 'grok', aliases: ['xai', 'x-ai'], match: /^grok/, label: 'Grok (xAI)', direct: null, org: 'x-ai' },
+  { id: 'deepseek', aliases: [], match: /^deepseek/, label: 'DeepSeek', direct: 'deepseek', org: 'deepseek' },
+  { id: 'gemini', aliases: ['google'], match: /^(gemini|gemma)/, label: 'Gemini (Google)', direct: 'gemini', org: 'google' },
+  { id: 'muse', aliases: ['meta'], match: /^muse/, label: 'Muse (Meta)', direct: null, org: 'meta' },
+  { id: 'llama', aliases: [], match: /^llama/, label: 'Llama (Meta)', direct: 'groq', org: 'meta-llama' },
+  { id: 'mistral', aliases: [], match: /^(mistral|mixtral|codestral|devstral|magistral)/, label: 'Mistral', direct: null, org: 'mistralai' },
+  { id: 'qwen', aliases: [], match: /^(qwen|qwq)/, label: 'Qwen', direct: null, org: 'qwen' },
+  { id: 'kimi', aliases: ['moonshot'], match: /^kimi/, label: 'Kimi (Moonshot)', direct: null, org: 'moonshotai' },
 ];
+
+/** Model admin chọn có đúng là của hãng này không (vd openrouter/anthropic/claude-x hoặc anthropic/claude-x cho Claude) */
+function modelBelongsToFamily(full: string, family: ModelFamily): boolean {
+  const lower = full.toLowerCase();
+  const last = lower.slice(lower.lastIndexOf('/') + 1);
+  return lower.includes(`${family.org}/`) || family.match.test(last);
+}
 
 /** "claude-3-7-sonnet-20250219" -> "claude-3.7-sonnet"; "claude-sonnet-5-5" -> "claude-sonnet-5.5" */
 function normalizeModelName(name: string): string {
@@ -336,6 +357,23 @@ export class AiGatewayService {
       if (!Array.isArray(input.fallbacks) || input.fallbacks.length > 5) throw badRequest('Tối đa 5 model dự phòng');
       for (const m of input.fallbacks) parseModel(m);
       next.fallbacks = input.fallbacks;
+    }
+    if (input.familyModels !== undefined) {
+      if (!input.familyModels || typeof input.familyModels !== 'object') throw badRequest('familyModels phải là object { hãng: model }');
+      const merged: Record<string, string> = { ...next.familyModels };
+      for (const [id, raw] of Object.entries(input.familyModels)) {
+        const family = MODEL_FAMILIES.find((f) => f.id === id);
+        if (!family) throw badRequest(`Hãng "${id}" không hợp lệ. Hỗ trợ: ${MODEL_FAMILIES.map((f) => f.id).join(', ')}`);
+        const model = typeof raw === 'string' ? raw.trim() : '';
+        if (!model) {
+          delete merged[id];
+          continue;
+        }
+        parseModel(model);
+        if (!modelBelongsToFamily(model, family)) throw badRequest(`Model "${model}" không phải model của ${family.label}`);
+        merged[id] = model;
+      }
+      next.familyModels = merged;
     }
     writeJson(SETTINGS_FILE, next);
     return next;
@@ -774,7 +812,22 @@ export class AiGatewayService {
       return { full: target, resolvedModel: target, note: 'Tier 3 (Free Safety Net)' };
     }
 
-    // 2. Sub-Agent
+    // 2. Tên hãng ("claude", "gpt", "grok"...): dùng model cố định admin đặt trong ZenPanel → AI Gateway
+    const lowerReq = req.toLowerCase();
+    const brand = MODEL_FAMILIES.find((f) => f.id === lowerReq || f.aliases.includes(lowerReq));
+    if (brand) {
+      const fixed = s.familyModels[brand.id];
+      if (fixed) {
+        const target = await this.resolveModel(fixed);
+        return { ...target, note: `${brand.label}: model cố định do admin đặt` };
+      }
+      // Chưa đặt: tên trùng provider có key + model mặc định (vd "deepseek") thì dùng model mặc định của provider đó
+      const cred = PROVIDER_IDS.includes(lowerReq) ? this.ai.credentials(lowerReq) : null;
+      if (cred?.defaultModel) return { full: `${lowerReq}/${cred.defaultModel}`, resolvedModel: `${lowerReq}/${cred.defaultModel}` };
+      throw notServed(req, `admin chưa chọn model cố định cho ${brand.label}. Vào ZenPanel → AI Gateway → Định tuyến → "Model cố định theo hãng"`);
+    }
+
+    // 3. Sub-Agent
     const matchedSub = this.findSubAgent(req);
     if (matchedSub) {
       const subTarget = await this.resolveModel(matchedSub.targetModel);

@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { HttpError } from '../core/validate.js';
 import type { AiService } from '../services/ai.service.js';
 import type { AiGatewayService, GatewayCaller, GatewayLog } from '../services/aigateway.service.js';
+import { MODEL_FAMILIES } from '../services/aigateway.service.js';
 import {
   anthropicError,
   anthropicToOpenAi,
@@ -540,22 +541,14 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
           context_length: 128000,
         })),
       ];
-      // Standard AI Agent Aliases để Claude Code, Codex, Cursor không bao giờ báo model not found
-      const agentAliases = [
-        { id: 'claude-3-7-sonnet-20250219', object: 'model', owned_by: 'anthropic', name: 'Claude 3.7 Sonnet (Anthropic Alias)', context_length: 200000 },
-        { id: 'claude-3-5-sonnet-20241022', object: 'model', owned_by: 'anthropic', name: 'Claude 3.5 Sonnet (Anthropic Alias)', context_length: 200000 },
-        { id: 'claude-3-5-haiku-20241022', object: 'model', owned_by: 'anthropic', name: 'Claude 3.5 Haiku (Anthropic Alias)', context_length: 200000 },
-        { id: 'claude-3-opus-20240229', object: 'model', owned_by: 'anthropic', name: 'Claude 3 Opus (Anthropic Alias)', context_length: 200000 },
-        { id: 'claude-sonnet-4-6', object: 'model', owned_by: 'anthropic', name: 'Claude Sonnet 4.6 (Preview Alias)', context_length: 200000 },
-        { id: 'gpt-4o', object: 'model', owned_by: 'openai', name: 'GPT-4o (OpenAI Alias)', context_length: 128000 },
-        { id: 'gpt-4o-mini', object: 'model', owned_by: 'openai', name: 'GPT-4o Mini (OpenAI Alias)', context_length: 128000 },
-        { id: 'o1', object: 'model', owned_by: 'openai', name: 'o1 (OpenAI Alias)', context_length: 128000 },
-        { id: 'o3-mini', object: 'model', owned_by: 'openai', name: 'o3-mini (OpenAI Alias)', context_length: 128000 },
-        { id: 'deepseek-chat', object: 'model', owned_by: 'deepseek', name: 'DeepSeek-V3 Chat (Alias)', context_length: 64000 },
-        { id: 'deepseek-reasoner', object: 'model', owned_by: 'deepseek', name: 'DeepSeek-R1 Reasoner (Alias)', context_length: 64000 },
-        { id: 'gemini-2.5-flash', object: 'model', owned_by: 'gemini', name: 'Gemini 2.5 Flash (Google Alias)', context_length: 1048576 },
-        { id: 'gemini-2.5-pro', object: 'model', owned_by: 'gemini', name: 'Gemini 2.5 Pro (Google Alias)', context_length: 1048576 },
-      ];
+      // Tên hãng admin đã chọn model cố định ("claude" -> openrouter/anthropic/claude-sonnet-5.5...)
+      const agentAliases = MODEL_FAMILIES.filter((f) => s.familyModels[f.id]).map((f) => ({
+        id: f.id,
+        object: 'model',
+        owned_by: 'zenpanel-brand',
+        name: `${f.label} → ${s.familyModels[f.id]}`,
+        context_length: null,
+      }));
       return {
         object: 'list',
         data: [
