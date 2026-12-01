@@ -197,6 +197,51 @@ function settings(): GatewaySettings {
 
 const PROVIDER_IDS = AI_PROVIDERS.map((p) => p.id) as string[];
 
+/** Họ model -> nhà cung cấp gốc + tiền tố tổ chức trên OpenRouter */
+const MODEL_FAMILIES: { match: RegExp; label: string; direct: AiProviderId | null; org: string }[] = [
+  { match: /^claude/, label: 'Claude (Anthropic)', direct: 'anthropic', org: 'anthropic' },
+  { match: /^(gpt|o\d|chatgpt|codex)/, label: 'ChatGPT (OpenAI)', direct: 'openai', org: 'openai' },
+  { match: /^grok/, label: 'Grok (xAI)', direct: null, org: 'x-ai' },
+  { match: /^deepseek/, label: 'DeepSeek', direct: 'deepseek', org: 'deepseek' },
+  { match: /^(gemini|gemma)/, label: 'Gemini (Google)', direct: 'gemini', org: 'google' },
+  { match: /^muse/, label: 'Muse (Meta)', direct: null, org: 'meta' },
+  { match: /^llama/, label: 'Llama (Meta)', direct: 'groq', org: 'meta-llama' },
+  { match: /^(mistral|mixtral|codestral|devstral|magistral)/, label: 'Mistral', direct: null, org: 'mistralai' },
+  { match: /^(qwen|qwq)/, label: 'Qwen', direct: null, org: 'qwen' },
+  { match: /^kimi/, label: 'Kimi (Moonshot)', direct: null, org: 'moonshotai' },
+];
+
+/** "claude-3-7-sonnet-20250219" -> "claude-3.7-sonnet"; "claude-sonnet-5-5" -> "claude-sonnet-5.5" */
+function normalizeModelName(name: string): string {
+  return name
+    .replace(/-\d{8}$/, '')
+    .replace(/(^|-)(\d+)-(\d+)(?=$|-)/g, '$1$2.$3');
+}
+
+/** Tìm đúng 1 model trong danh mục OpenRouter, không bao giờ trả model của hãng khác */
+function findOpenRouterModel(catalog: string[], req: string, org?: string): string | null {
+  const lower = req.toLowerCase();
+  const names = Array.from(new Set([lower, normalizeModelName(lower)]));
+  for (const name of names) {
+    if (org) {
+      const exact = catalog.find((id) => id.toLowerCase() === `${org}/${name}`);
+      if (exact) return exact;
+    }
+    const matches = catalog.filter((id) => id.toLowerCase().endsWith(`/${name}`));
+    if (org) {
+      const sameOrg = matches.find((id) => id.toLowerCase().startsWith(`${org}/`));
+      if (sameOrg) return sameOrg;
+    } else if (matches.length === 1) {
+      return matches[0];
+    }
+  }
+  return null;
+}
+
+function notServed(model: string, reason: string): HttpError {
+  return new HttpError(404, `Không có nhà cung cấp nào phục vụ model "${model}": ${reason}.`);
+}
+
 /** "anthropic/claude-x" -> { provider: anthropic, model: claude-x } */
 function parseModel(full: string): { provider: AiProviderId; model: string } {
   const slash = full.indexOf('/');
@@ -697,12 +742,18 @@ export class AiGatewayService {
     return null;
   }
 
+  /** Nhà cung cấp đã có API key (kể cả account đang tạm lỗi: getActiveAccounts vẫn thử lại) */
+  private hasKey(id: AiProviderId): boolean {
+    return this.ai.getAccounts(id).length > 0;
+  }
+
   /**
-   * Universal Model Resolver cho AI Agents (Claude Code, Cursor, Codex, Cline, Roo Code, Continue, Antigravity):
-   * Tự động ánh xạ model alias, bare model names (claude-3-7-sonnet-20250219, gpt-4o, deepseek-chat, gemini-2.5-flash),
-   * định tuyến 3 Tầng (auto/tier1/tier2/tier3) và fallback an toàn khi upstream model chưa có tiền tố.
+   * Universal Model Resolver (bán đúng hàng):
+   * - auto / tier1-3 / default / combo: gateway tự chọn model theo cấu hình (được phép đổi model).
+   * - Model cụ thể (claude-*, gpt-*, grok-*, deepseek-*, gemini-*, muse-*...): CHỈ đi tới nhà cung cấp phục vụ
+   *   đúng model đó. Không có nhà cung cấp nào phục vụ được -> ném lỗi rõ ràng, tuyệt đối không tự đổi sang model khác.
    */
-  resolveModel(requested: unknown): { full: string; resolvedModel: string; note?: string } {
+  async resolveModel(requested: unknown): Promise<{ full: string; resolvedModel: string; note?: string }> {
     const s = settings();
     const req = typeof requested === 'string' ? requested.trim() : '';
 
@@ -726,7 +777,7 @@ export class AiGatewayService {
     // 2. Sub-Agent
     const matchedSub = this.findSubAgent(req);
     if (matchedSub) {
-      const subTarget = this.resolveModel(matchedSub.targetModel);
+      const subTarget = await this.resolveModel(matchedSub.targetModel);
       return { full: subTarget.full, resolvedModel: `agent/${matchedSub.id} -> ${subTarget.resolvedModel}`, note: `Sub-Agent: ${matchedSub.name}` };
     }
 
@@ -734,115 +785,63 @@ export class AiGatewayService {
     if (PROVIDER_IDS.includes(req)) {
       const cred = this.ai.credentials(req);
       if (cred?.defaultModel) return { full: `${req}/${cred.defaultModel}`, resolvedModel: `${req}/${cred.defaultModel}` };
+      throw notServed(req, `chưa kết nối API key cho nhà cung cấp ${req}`);
     }
 
-    // 4. Có dạng <provider>/<model>
+    // 4. Có dạng <provider>/<model> hoặc <org>/<model> (chuẩn OpenRouter)
     const slash = req.indexOf('/');
     if (slash > 0) {
       const prefix = req.slice(0, slash);
-      if (PROVIDER_IDS.includes(prefix)) {
-        return { full: req, resolvedModel: req };
-      }
-      // Định dạng OpenRouter org/model (vd "anthropic/claude-3.7-sonnet" hoặc "meta-llama/llama-3.3-70b-instruct")
-      if (this.ai.isConfigured('openrouter')) {
+      // "nvidia/x", "deepseek/x"...: trùng tên provider của ZenPanel. Provider đó chưa có key mà OpenRouter có -> qua OpenRouter (cùng model)
+      if (PROVIDER_IDS.includes(prefix) && (this.hasKey(prefix as AiProviderId) || !this.hasKey('openrouter'))) return { full: req, resolvedModel: req };
+      if (this.hasKey('openrouter')) {
         return { full: `openrouter/${req}`, resolvedModel: `openrouter/${req}`, note: `Routed to OpenRouter: ${req}` };
       }
-      if (this.ai.isConfigured('9router')) {
+      if (this.hasKey('9router')) {
         return { full: `9router/${req}`, resolvedModel: `9router/${req}`, note: `Routed to 9Router: ${req}` };
       }
+      throw notServed(req, 'chưa kết nối OpenRouter / 9Router để phục vụ model dạng <hãng>/<model>');
     }
 
-    // 5. Bare model names từ các AI Agent (Claude Code, OpenAI Codex, Cursor, Cline, Roo Code...)
+    // 5. Tên model trần từ AI Agent / khách (claude-*, gpt-*, grok-*, deepseek-*, gemini-*, muse-*...)
     const lower = req.toLowerCase();
+    const family = MODEL_FAMILIES.find((f) => f.match.test(lower));
 
-    // A. Claude Models (Claude Code CLI / Desktop gửi claude-3-7-sonnet-20250219, claude-3-5-sonnet-20241022, claude-3-5-haiku-20241022...)
-    if (lower.startsWith('claude')) {
-      if (this.ai.isConfigured('anthropic')) {
-        return { full: `anthropic/${req}`, resolvedModel: `anthropic/${req}` };
-      }
-      if (this.ai.isConfigured('openrouter')) {
-        const orModel = lower.includes('3-7') || lower.includes('3.7')
-          ? 'openrouter/anthropic/claude-3.7-sonnet'
-          : lower.includes('haiku')
-          ? 'openrouter/anthropic/claude-3.5-haiku'
-          : 'openrouter/anthropic/claude-3.5-sonnet';
-        return { full: orModel, resolvedModel: orModel, note: `Mapped Claude to OpenRouter: ${orModel}` };
-      }
-      if (this.ai.isConfigured('9router')) {
-        return { full: `9router/${req}`, resolvedModel: `9router/${req}` };
-      }
-      // Nếu user chưa kết nối Claude nhưng có model khác (vd DeepSeek/Gemini/OpenAI), tự động route sang model tốt nhất!
-      const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
-      if (fallbackTarget) {
-        return { full: fallbackTarget, resolvedModel: fallbackTarget, note: `Auto-routed "${req}" to default ${fallbackTarget}` };
-      }
+    // A. Nhà cung cấp gốc của hãng (vd claude-* -> anthropic) nếu đã kết nối
+    if (family?.direct && this.hasKey(family.direct)) {
+      return { full: `${family.direct}/${req}`, resolvedModel: `${family.direct}/${req}` };
     }
 
-    // B. OpenAI Models (gpt-4o, gpt-4o-mini, o1, o3-mini, o4-mini, chatgpt-4o-latest...)
-    if (/^(gpt|o\d|chatgpt)/i.test(lower)) {
-      if (this.ai.isConfigured('openai')) {
-        return { full: `openai/${req}`, resolvedModel: `openai/${req}` };
+    // B. OpenRouter: tìm đúng model trong danh mục OpenRouter (anthropic/claude-sonnet-5.5, x-ai/grok-4.7, meta/muse-spark-1.3...)
+    if (this.hasKey('openrouter')) {
+      const catalog = (await this.ai.models('openrouter').catch(() => [])).map((m) => m.id);
+      const found = findOpenRouterModel(catalog, req, family?.org);
+      if (found) return { full: `openrouter/${found}`, resolvedModel: `openrouter/${found}`, note: `Mapped "${req}" to OpenRouter: ${found}` };
+      if (catalog.length === 0 && family?.org) {
+        // Không tải được danh mục: chuyển đúng tên (đã chuẩn hoá) cho OpenRouter, sai tên sẽ nhận lỗi 404 rõ ràng
+        const guess = `${family.org}/${normalizeModelName(lower)}`;
+        return { full: `openrouter/${guess}`, resolvedModel: `openrouter/${guess}` };
       }
-      if (this.ai.isConfigured('openrouter')) {
-        return { full: `openrouter/openai/${req}`, resolvedModel: `openrouter/openai/${req}` };
-      }
-      if (this.ai.isConfigured('9router')) {
-        return { full: `9router/${req}`, resolvedModel: `9router/${req}` };
-      }
-      const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
-      if (fallbackTarget) {
-        return { full: fallbackTarget, resolvedModel: fallbackTarget, note: `Auto-routed "${req}" to default ${fallbackTarget}` };
-      }
+      const prefix = family?.org ? `${family.org}/` : null;
+      const similar = prefix ? catalog.filter((id) => id.startsWith(prefix) && !id.endsWith(':batch')).slice(0, 8) : [];
+      throw new HttpError(
+        404,
+        `Model "${req}" không có trên OpenRouter (có thể đã bị khai tử hoặc sai tên).` +
+          (similar.length && family ? ` Model ${family.label} đang có: ${similar.map((id) => id.slice(prefix!.length)).join(', ')}` : ''),
+      );
     }
 
-    // C. DeepSeek Models (deepseek-chat, deepseek-reasoner...)
-    if (lower.startsWith('deepseek')) {
-      if (this.ai.isConfigured('deepseek')) {
-        return { full: `deepseek/${req}`, resolvedModel: `deepseek/${req}` };
-      }
-      if (this.ai.isConfigured('openrouter')) {
-        const orModel = lower.includes('reasoner') || lower.includes('r1')
-          ? 'openrouter/deepseek/deepseek-r1'
-          : 'openrouter/deepseek/deepseek-chat';
-        return { full: orModel, resolvedModel: orModel };
-      }
-      const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
-      if (fallbackTarget) {
-        return { full: fallbackTarget, resolvedModel: fallbackTarget };
-      }
+    // C. 9Router tự định tuyến tên model trần
+    if (this.hasKey('9router')) {
+      return { full: `9router/${req}`, resolvedModel: `9router/${req}` };
     }
 
-    // D. Gemini Models (gemini-2.5-flash, gemini-2.5-pro, gemini-2.0-flash...)
-    if (lower.startsWith('gemini')) {
-      if (this.ai.isConfigured('gemini')) {
-        return { full: `gemini/${req}`, resolvedModel: `gemini/${req}` };
-      }
-      if (this.ai.isConfigured('openrouter')) {
-        return { full: `openrouter/google/${req}`, resolvedModel: `openrouter/google/${req}` };
-      }
-      const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
-      if (fallbackTarget) {
-        return { full: fallbackTarget, resolvedModel: fallbackTarget };
-      }
-    }
-
-    // E. Groq / Llama / Mixtral Models
-    if (lower.startsWith('llama') || lower.startsWith('mixtral') || lower.startsWith('gemma')) {
-      if (this.ai.isConfigured('groq')) {
-        return { full: `groq/${req}`, resolvedModel: `groq/${req}` };
-      }
-      if (this.ai.isConfigured('openrouter')) {
-        return { full: `openrouter/meta-llama/${req}`, resolvedModel: `openrouter/meta-llama/${req}` };
-      }
-    }
-
-    // F. Fallback an toàn tới model mặc định của hệ thống thay vì crash lỗi 400
-    const fallbackTarget = s.tier1Model || this.getDefaultModel() || this.getFirstConfiguredModel();
-    if (fallbackTarget) {
-      return { full: fallbackTarget, resolvedModel: fallbackTarget, note: `Model "${req}" được tự động chuyển hướng về "${fallbackTarget}"` };
-    }
-
-    throw badRequest(`Không tìm thấy model "${req}" và chưa có model mặc định trên gateway. Danh sách nhà cung cấp khả dụng: ${PROVIDER_IDS.join(', ')}`);
+    throw notServed(
+      req,
+      family
+        ? `chưa kết nối nhà cung cấp cho ${family.label}. Vào ZenPanel → AI Gateway, thêm API key ${family.direct ? `${family.direct} hoặc ` : ''}OpenRouter`
+        : 'không nhận diện được hãng của model. Hãy dùng dạng <nhà cung cấp>/<model>, vd openrouter/anthropic/claude-sonnet-5.5',
+    );
   }
 
   /** Thông tin key (giống GET /api/v1/key của OpenRouter) */
@@ -1041,7 +1040,7 @@ export class AiGatewayService {
       currentTier = 'combo';
     }
 
-    const resolved = this.resolveModel(requested);
+    const resolved = await this.resolveModel(requested);
     const primary = resolved.full;
 
     // 9Router RTK Token Saver (Request Token Compressor)
@@ -1055,10 +1054,12 @@ export class AiGatewayService {
     body = { ...body, messages: finalMessages };
 
     // 9Router 3-Tier Fallback Chain: Primary -> Tier 2 -> Tier 3 -> các fallback khác
+    // Model cụ thể (currentTier = custom) KHÔNG được chuyển sang model khác: khách gọi model nào phải nhận đúng model đó
+    const allowModelFallback = currentTier !== 'custom';
     const fallbackPool: string[] = comboChain.slice(1);
-    if (!combo && s.tier2Model && s.tier2Model !== primary && !fallbackPool.includes(s.tier2Model)) fallbackPool.push(s.tier2Model);
-    if (!combo && s.tier3Model && s.tier3Model !== primary && !fallbackPool.includes(s.tier3Model)) fallbackPool.push(s.tier3Model);
-    for (const fb of combo ? [] : s.fallbacks) {
+    if (allowModelFallback && !combo && s.tier2Model && s.tier2Model !== primary && !fallbackPool.includes(s.tier2Model)) fallbackPool.push(s.tier2Model);
+    if (allowModelFallback && !combo && s.tier3Model && s.tier3Model !== primary && !fallbackPool.includes(s.tier3Model)) fallbackPool.push(s.tier3Model);
+    for (const fb of combo || !allowModelFallback ? [] : s.fallbacks) {
       if (fb !== primary && !fallbackPool.includes(fb)) fallbackPool.push(fb);
     }
     const candidates = [primary, ...fallbackPool];
@@ -1178,13 +1179,18 @@ export class AiGatewayService {
           if (isRateLimit) {
             this.ai.markAccountRateLimited(provider, account.id, 60_000, cleanMsg);
           } else {
-            this.ai.markAccountError(provider, account.id, cleanMsg);
+            // 404 = sai/khai tử model, không phải lỗi tài khoản -> không khoá account (model khác vẫn gọi được)
+            if (res.status !== 404) this.ai.markAccountError(provider, account.id, cleanMsg);
           }
 
           this.record({ ...base, status: res.status, ms: Date.now() - started, error: detailedError });
 
           // Lỗi do request (400/413/422): đổi model/account cũng vô ích -> trả lỗi ngay như OpenRouter
           if ([400, 413, 422].includes(res.status)) throw lastError;
+          // Model không tồn tại / đã khai tử ở nhà cung cấp: báo rõ tên model, không âm thầm đổi model
+          if (res.status === 404 && !allowModelFallback) {
+            throw new HttpError(404, `Model "${model}" không khả dụng trên ${provider} (đã bị khai tử hoặc sai tên): ${cleanMsg}`);
+          }
           if (retryable && accIdx < accounts.length - 1) {
             rotatedNote = `${account.name} (${account.masked}) bị ${isRateLimit ? '429 Rate Limit' : 'lỗi server'}, tự đổi sang account tiếp theo`;
             continue;

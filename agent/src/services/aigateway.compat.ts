@@ -90,7 +90,13 @@ export function openAiToAnthropic(json: Json, model: string): Json {
   const choice = ((json.choices as Json[] | undefined) ?? [])[0] ?? {};
   const message = (choice.message ?? {}) as Json;
   const content: Json[] = [];
-  if (typeof message.content === 'string' && message.content) content.push({ type: 'text', text: message.content });
+  // Một số nhà cung cấp trả content dạng mảng các phần [{type:'text', text}] thay vì chuỗi
+  const text = Array.isArray(message.content)
+    ? (message.content as Json[]).filter((p) => typeof p?.text === 'string').map((p) => String(p.text)).join('')
+    : typeof message.content === 'string'
+      ? message.content
+      : '';
+  if (text) content.push({ type: 'text', text });
   for (const call of (message.tool_calls as Json[] | undefined) ?? []) {
     const fn = (call.function ?? {}) as Json;
     content.push({ type: 'tool_use', id: String(call.id ?? id('toolu')), name: String(fn.name ?? ''), input: safeJson(String(fn.arguments ?? '{}')) });
@@ -100,7 +106,8 @@ export function openAiToAnthropic(json: Json, model: string): Json {
     id: id('msg'),
     type: 'message',
     role: 'assistant',
-    model,
+    // Model thật mà nhà cung cấp đã dùng (không phải tên khách gửi lên)
+    model: typeof json.model === 'string' && json.model ? json.model : model,
     content,
     stop_reason: STOP[String(choice.finish_reason)] ?? 'end_turn',
     stop_sequence: null,
@@ -186,7 +193,8 @@ export function openAiStreamToAnthropic(upstream: Response, model: string): Resp
         send('error', { type: 'error', error: { type: 'api_error', message: (err as Error).message } });
       }
       close();
-      send('message_delta', { type: 'message_delta', delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } });
+      // input_tokens chỉ biết khi upstream gửi usage ở cuối stream -> báo lại trong message_delta (Anthropic cũng làm vậy)
+      send('message_delta', { type: 'message_delta', delta: { stop_reason: stopReason, stop_sequence: null }, usage: { input_tokens: usage.input_tokens, output_tokens: usage.output_tokens } });
       send('message_stop', { type: 'message_stop' });
       controller.close();
     },
@@ -197,7 +205,7 @@ export function openAiStreamToAnthropic(upstream: Response, model: string): Resp
 /** Lỗi theo định dạng Anthropic */
 export function anthropicError(err: unknown): { status: number; body: Json } {
   const status = err instanceof HttpError ? err.statusCode : 500;
-  const type = status === 401 ? 'authentication_error' : status === 403 ? 'permission_error' : status === 429 ? 'rate_limit_error' : status === 400 ? 'invalid_request_error' : 'api_error';
+  const type = status === 401 ? 'authentication_error' : status === 403 ? 'permission_error' : status === 429 ? 'rate_limit_error' : status === 404 ? 'not_found_error' : status === 402 ? 'billing_error' : status === 400 ? 'invalid_request_error' : 'api_error';
   return { status, body: { type: 'error', error: { type, message: (err as Error).message } } };
 }
 

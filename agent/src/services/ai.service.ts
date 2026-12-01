@@ -183,7 +183,7 @@ export function cleanErrorMessage(rawText: string, status = 500, provider?: stri
     message.includes('NOT_FOUND') ||
     (status === 404 && (message.toLowerCase().includes('model') || rawText.includes('models/')))
   ) {
-    const modelMatch = message.match(/models\/([a-zA-Z0-9.-]+)/);
+    const modelMatch = message.match(/models\/([a-zA-Z0-9.-]+)/) ?? message.match(/^(\S+) is no longer available/);
     const modelName = modelMatch ? modelMatch[1] : 'yêu cầu';
     return `Model "${modelName}" không còn khả dụng hoặc đã bị nhà cung cấp ngừng hỗ trợ. Vui lòng chọn model mới hơn (như gemini-3.5-flash-lite) trong cấu hình.`;
   }

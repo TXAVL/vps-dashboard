@@ -492,7 +492,12 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
       const model = String(body.model ?? 'auto');
       try {
         const res = await gateway.chat(anthropicToOpenAi(body), 'api', callerOf(req));
-        if (body.stream) return pipe(reply, openAiStreamToAnthropic(res, model));
+        if (body.stream) {
+          // "openrouter/anthropic/claude-sonnet-5.5" -> "anthropic/claude-sonnet-5.5": model thật đã phục vụ
+          const routed = res.headers.get('X-ZenPanel-Model');
+          const realModel = routed && routed.includes('/') ? routed.slice(routed.indexOf('/') + 1) : model;
+          return pipe(reply, openAiStreamToAnthropic(res, realModel));
+        }
         const json = (await res.json()) as Record<string, unknown>;
         return reply.code(200).header('Content-Type', 'application/json').send(openAiToAnthropic(json, model));
       } catch (err) {
