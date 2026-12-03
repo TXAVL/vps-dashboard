@@ -13,6 +13,10 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-11-30',
     highlights: [
       {
+        title: '🔀 AI Gateway: tên model trần đi qua NVIDIA',
+        items: ['Nếu NVIDIA NIM có đúng model được gọi (vd glm-5.3-flash), gateway tự chuyển sang NVIDIA thay vì OpenRouter.'],
+      },
+      {
         title: '♻️ Cập nhật / khởi động lại không làm gián đoạn (Linux)',
         items: [
           'Cloudflare Tunnel chạy độc lập với agent: cập nhật hoặc khởi động lại ZenPanel vẫn giữ nguyên domain trycloudflare cũ.',

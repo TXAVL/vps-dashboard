@@ -865,6 +865,15 @@ export class AiGatewayService {
       return { full: `${family.direct}/${req}`, resolvedModel: `${family.direct}/${req}` };
     }
 
+    // A2. NVIDIA NIM có đúng model này (vd glm-5.3-flash -> nvidia/z-ai/glm-5.3-flash): chỉ khớp chính xác tên, không đổi model khác
+    if (this.hasKey('nvidia')) {
+      const catalog = (await this.ai.models('nvidia').catch(() => [])).map((m) => m.id);
+      const found = findOpenRouterModel(catalog, req, family?.org);
+      if (found && found.toLowerCase().endsWith(`/${lower}`)) {
+        return { full: `nvidia/${found}`, resolvedModel: `nvidia/${found}`, note: `Mapped "${req}" to NVIDIA NIM: ${found}` };
+      }
+    }
+
     // B. OpenRouter: tìm đúng model trong danh mục OpenRouter (anthropic/claude-sonnet-5.5, x-ai/grok-4.7, meta/muse-spark-1.3...)
     if (this.hasKey('openrouter')) {
       const catalog = (await this.ai.models('openrouter').catch(() => [])).map((m) => m.id);
