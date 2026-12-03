@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { HttpError } from '../core/validate.js';
 import type { AiService } from '../services/ai.service.js';
 import type { AiGatewayService, GatewayCaller, GatewayLog } from '../services/aigateway.service.js';
+import { shopContext, shopError } from '../services/aigateway.shop.js';
 import { MODEL_FAMILIES } from '../services/aigateway.service.js';
 import {
   anthropicError,
@@ -33,6 +34,11 @@ function pipe(reply: FastifyReply, res: Response) {
   });
   return reply.send(res.body ? Readable.fromWeb(res.body as ReadableStream) : '');
 }
+
+const requestedModel = (body: unknown): string | null => {
+  const model = (body as { model?: unknown } | null | undefined)?.model;
+  return typeof model === 'string' ? model : null;
+};
 
 /** Route trong panel (yêu cầu đăng nhập) */
 export async function aiPanelRoutes(app: FastifyInstance, deps: { ai: AiService; gateway: AiGatewayService; company: AiCompanyService }): Promise<void> {
@@ -403,6 +409,11 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
   app.setErrorHandler((err: Error, req, reply) => {
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     const isAnthropic = req.url.includes('/messages') || Boolean(req.headers['anthropic-version']) || (Boolean(req.headers['x-api-key']) && !req.headers.authorization);
+    // Khách mua qua shop (header X-Shop-Id): giấu chi tiết nội bộ, kèm link liên hệ chủ shop
+    const ctx = shopContext(req.headers);
+    const forShop = ctx ? shopError(ctx, status, err.message, requestedModel(req.body)) : null;
+    const message = forShop?.message ?? err.message;
+    const extra = forShop ? { shop: forShop.shop } : {};
 
     if (isAnthropic) {
       let antType = 'api_error';
@@ -422,7 +433,8 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
           type: 'error',
           error: {
             type: antType,
-            message: err.message || 'Lỗi xử lý yêu cầu Anthropic API.',
+            message: message || 'Lỗi xử lý yêu cầu Anthropic API.',
+            ...extra,
           },
         });
     }
@@ -443,10 +455,11 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
       .header('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-api-key, *')
       .send({
         error: {
-          message: err.message || 'Đã xảy ra lỗi trong quá trình xử lý yêu cầu AI Gateway.',
+          message: message || 'Đã xảy ra lỗi trong quá trình xử lý yêu cầu AI Gateway.',
           type: errorType,
           param: null,
           code: status,
+          ...extra,
         },
       });
   });
@@ -503,6 +516,11 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
         return reply.code(200).header('Content-Type', 'application/json').send(openAiToAnthropic(json, model));
       } catch (err) {
         const { status, body: errBody } = anthropicError(err);
+        const ctx = shopContext(req.headers);
+        if (ctx) {
+          const forShop = shopError(ctx, status, (err as Error).message, model);
+          Object.assign(errBody.error as object, { message: forShop.message, shop: forShop.shop });
+        }
         return reply.code(status).send(errBody);
       }
     };

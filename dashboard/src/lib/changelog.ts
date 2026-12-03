@@ -13,6 +13,10 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-11-30',
     highlights: [
       {
+        title: '🛒 AI Gateway: lỗi riêng cho khách mua qua shop',
+        items: ['Request có header X-Shop-Id nhận thông báo kèm link Telegram soạn sẵn để liên hệ chủ shop, không lộ nhà cung cấp hay tài khoản nguồn.'],
+      },
+      {
         title: '🔀 AI Gateway: tên model trần đi qua NVIDIA',
         items: ['Nếu NVIDIA NIM có đúng model được gọi (vd glm-5.3-flash), gateway tự chuyển sang NVIDIA thay vì OpenRouter.'],
       },
