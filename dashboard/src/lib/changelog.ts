@@ -13,6 +13,10 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-11-30',
     highlights: [
       {
+        title: '🪙 AI Gateway: khách shop không tốn token cho lời dẫn',
+        items: ['Request có header X-Shop-Id được chuyển nguyên tin nhắn của khách: không chèn danh tính TXAZENPANEL BOT hay prompt Sub-Agent.'],
+      },
+      {
         title: '🛒 AI Gateway: lỗi riêng cho khách mua qua shop',
         items: ['Request có header X-Shop-Id nhận thông báo kèm link Telegram soạn sẵn để liên hệ chủ shop, không lộ nhà cung cấp hay tài khoản nguồn.'],
       },

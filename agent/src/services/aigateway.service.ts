@@ -64,6 +64,8 @@ export interface GatewayCombo {
 export interface GatewayCaller {
   keyId?: string;
   keyName?: string;
+  /** Request của khách mua qua shop (header X-Shop-Id): không chèn thêm gì vào hội thoại để khách khỏi tốn token */
+  shop?: boolean;
 }
 
 export interface GatewayLog {
@@ -1107,7 +1109,9 @@ export class AiGatewayService {
 
     // 9Router RTK Token Saver (Request Token Compressor)
     let rtkSavedTokens = 0;
-    let finalMessages = withIdentity(body.messages, extraSystemPrompt, Boolean(s.injectIdentity));
+    let finalMessages = caller?.shop
+      ? withIdentity(body.messages) // giữ nguyên tin nhắn của khách: không danh tính, không prompt Sub-Agent
+      : withIdentity(body.messages, extraSystemPrompt, Boolean(s.injectIdentity));
     if (s.rtkEnabled) {
       const rtk = compressWithRtk(finalMessages);
       finalMessages = rtk.messages;

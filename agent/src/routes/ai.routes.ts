@@ -496,7 +496,7 @@ export async function aiGatewayRoutes(app: FastifyInstance, deps: { gateway: AiG
         const status = verified.reason === 'rate_limited' || verified.reason === 'quota' ? 429 : 401;
         throw new HttpError(status, verified.message || 'API key của ZenPanel AI Gateway không hợp lệ (phải bắt đầu bằng tzp_).');
       }
-      (req as unknown as { zpCaller: GatewayCaller }).zpCaller = { keyId: verified.keyId, keyName: verified.keyName };
+      (req as unknown as { zpCaller: GatewayCaller }).zpCaller = { keyId: verified.keyId, keyName: verified.keyName, shop: Boolean(shopContext(req.headers)) };
     });
     const callerOf = (req: unknown) => (req as { zpCaller?: GatewayCaller }).zpCaller;
 
