@@ -665,6 +665,44 @@ export const APP_CATALOG: AppDefinition[] = [
       }),
   },
   {
+    id: 'hermes-agent',
+    name: 'Hermes Agent',
+    description: 'Agent AI mã nguồn mở của Nous Research: nhớ lâu dài, tự học kỹ năng, có dashboard web và API chuẩn OpenAI.',
+    category: 'ai',
+    icon: 'Bot',
+    website: 'https://hermes-agent.nousresearch.com',
+    usesAiKeys: true,
+    params: [
+      portParam('port', 'Cổng Dashboard', 9119),
+      portParam('apiPort', 'Cổng API (chuẩn OpenAI)', 8642),
+      { key: 'dashUser', label: 'Tài khoản Dashboard', type: 'text', default: 'admin' },
+      passwordParam('dashPassword', 'Mật khẩu Dashboard'),
+      { key: 'apiKey', label: 'API key của Hermes (Bearer)', type: 'password', generate: true },
+    ],
+    webPort: 'port',
+    compose: (p, c, ctx) => {
+      // Dashboard bind 0.0.0.0 bắt buộc có đăng nhập, nếu thiếu container sẽ tự thoát (fail closed)
+      const env: Record<string, string> = {
+        HERMES_DASHBOARD: '1',
+        HERMES_DASHBOARD_BASIC_AUTH_USERNAME: p.dashUser || 'admin',
+        HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: p.dashPassword,
+        API_SERVER_ENABLED: 'true',
+        API_SERVER_HOST: '0.0.0.0',
+        API_SERVER_KEY: p.apiKey,
+      };
+      if (ctx.ai.anthropic) env.ANTHROPIC_API_KEY = ctx.ai.anthropic.key;
+      if (ctx.ai.openai) env.OPENAI_API_KEY = ctx.ai.openai.key;
+      return service({
+        container: c,
+        image: 'nousresearch/hermes-agent:latest',
+        command: q('gateway run'),
+        ports: [`${p.port}:9119`, `${p.apiPort}:8642`],
+        env,
+        volumes: { data: '/opt/data' },
+      });
+    },
+  },
+  {
     id: 'cloudflared',
     name: 'Cloudflare Tunnel',
     description: 'Named Tunnel cố định (cần Tunnel Token từ Cloudflare Zero Trust).',

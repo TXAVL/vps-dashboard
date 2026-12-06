@@ -81,6 +81,15 @@ export const APP_GUIDES: Record<string, AppGuide> = {
   },
   ollama: { steps: ['Tải model: Docker → mở Terminal và chạy: docker exec -it zen-ollama ollama pull llama3.2', 'API: http://<host>:11434 (Open WebUI, n8n, Flowise kết nối được).'] },
   flowise: { steps: [OPEN, 'Tạo tài khoản ở lần đầu.', 'Thêm Credential cho ChatGPT / Claude / Gemini (hoặc ChatOpenAI với Base URL của AI Gateway), rồi kéo thả Agent / Chatflow.'] },
+  'hermes-agent': {
+    credentials: 'Dashboard: tài khoản và mật khẩu đặt lúc cài (xem lại trong "Cấu hình lại"). API: Bearer = "API key của Hermes".',
+    steps: [
+      OPEN,
+      'Đăng nhập Dashboard bằng tài khoản vừa đặt (cổng 9119). Dữ liệu, kỹ năng và bộ nhớ nằm trong volume /opt/data, không mất khi cập nhật.',
+      'Key ChatGPT / Claude đã lưu trong ZenPanel được nạp sẵn. Muốn đổi model hoặc nhà cung cấp, chạy trình cài đặt một lần: Docker → Terminal → docker exec -it <tên container> hermes setup.',
+      'API chuẩn OpenAI nằm ở http://<host>:<cổng API>/v1 (cổng 8642), dùng "API key của Hermes" làm Bearer. Đổi key thì bấm "Cấu hình lại".',
+    ],
+  },
   anythingllm: { steps: [OPEN, 'Trình hướng dẫn đầu tiên: chọn LLM Provider (OpenAI, Anthropic, Gemini, OpenRouter, NVIDIA NIM hoặc "Generic OpenAI" = AI Gateway).', 'Tạo Workspace, tải tài liệu lên để chat với tài liệu.'] },
   nginx: { steps: [OPEN, 'Đặt file website vào volume html (Docker → Volumes) hoặc dùng mục Websites để chạy site trực tiếp trên máy chủ.'] },
   cloudflared: { steps: ['Tạo Tunnel trong Cloudflare Zero Trust → Networks → Tunnels, copy Token khi chọn "Docker".', 'Thêm Public Hostname trỏ tới http://localhost:<cổng app> để có domain riêng cố định.'] },

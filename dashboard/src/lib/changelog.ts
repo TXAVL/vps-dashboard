@@ -13,6 +13,10 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-11-30',
     highlights: [
       {
+        title: '🤖 App Store: Hermes Agent',
+        items: ['Cài 1-click agent AI Hermes (Nous Research): có Dashboard đăng nhập sẵn, API chuẩn OpenAI và tự nạp key ChatGPT / Claude đã lưu trong ZenPanel.'],
+      },
+      {
         title: '🪙 AI Gateway: khách shop không tốn token cho lời dẫn',
         items: ['Request có header X-Shop-Id được chuyển nguyên tin nhắn của khách: không chèn danh tính TXAZENPANEL BOT hay prompt Sub-Agent.'],
       },
